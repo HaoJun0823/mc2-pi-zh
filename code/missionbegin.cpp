@@ -421,7 +421,11 @@ void MissionBegin::begin()
 		}
 	}
 
-	pMissionSelectionScreen->begin();
+	// a campaign that is over has no next operation to show: its last
+	// mission was won by a run resumed without the menus (Android), and
+	// Logistics builds these screens only to go back to the main menu
+	if ( !LogisticsData::instance->campaignOver() )
+		pMissionSelectionScreen->begin();
 
 }
 
