@@ -89,7 +89,7 @@ has that could carry it.
 | Contract negotiation, repair bills, lasting damage | BattleTech (2018) | Choose money against salvage rights; a damaged mech costs money and time. PCGamesN's review singled out this management layer |
 | **Named enemies who remember you** | Middle-earth: Shadow of Mordor (Nemesis) | **The idea most worth stealing.** An enemy commander who escapes returns promoted, in better mechs, with a taunt about the last fight. It gives generated contracts a story, and needs only a small save table |
 | A branching route under pressure | FTL, Slay the Spire | Jump routes with visible risks and rewards; a faction war front moves as you delay |
-| Conflict zones that shift | MechWarrior 5: Mercenaries | Fronts on the star map, which change the contracts on offer |
+| Conflict zones | MechWarrior 5: Mercenaries | Regions of the star map with a fixed tier; the survey below found they do not move |
 | Faction standing that closes doors | Mount and Blade, Fallout: New Vegas | Working for Steiner raises prices on Davion worlds and later brings hit squads |
 | "See it, go there" | Breath of the Wild, Elden Ring | Landmarks visible on a zone map; capturing a sensor tower reveals nearby sites and optional fights |
 | Rest points with a price | Elden Ring sites of grace, Darkest Dungeon | A field repair camp saves and repairs, but brings the patrols back |
@@ -381,6 +381,119 @@ It sits well with the jumpship: the jumpship is the hub, a world is a place the
 dropship visits, and a visit is either a contract or an exploration. Sensible
 order: exploration contracts on stock maps after phase 2, and a whole explorable
 world only if phase 6 happens.
+
+## Survey: what the best games in each category do
+
+Done 2026-11-29, to copy proven loops instead of inventing them. Research was
+by web search and page reads. Several big review sites and the game wikis refused
+automated reads, so points marked *(summary)* rest on search-result summaries of
+the page, not the page itself, and mechanics numbers from wikis need checking in
+the game before anyone balances against them. No developer postmortem was found
+for most of these games; the exceptions are linked.
+
+"Needs here" says what our code would need, using the split in "The existing
+pieces".
+
+### Mercenary company management
+
+| Game | What to copy | Needs here |
+|---|---|---|
+| HBS BattleTech (2018) | A choice before each contract between pay and salvage, with salvage as priority picks plus a random share. Contracts are built from hand-made maps, a few generic templates and written flavour, which is our generator's design already ([Game Developer Q&A](https://www.gamedeveloper.com/design/q-a-building-and-balancing-i-battletech-i-s-procedural-missions)). Attrition, not enemy scaling, keeps lucky loot from breaking balance (same). Retreat pays a part fee (same) | A slider on the board; salvage screen exists, its share is new. Retreat pay needs the pickup outcome |
+| Battle Brothers | Contracts that branch and remember: fewer carts saved means less pay and fewer offers, a betrayed employer sets an ambush later ([dev blog 61](https://battlebrothersgame.com/?p=7430)). Haggling over an advance against payment on completion, where pushing too hard ends the talk ([dev blog 95](https://www.moddb.com/news/dev-blog-95-contract-changes)). Ambitions as medium-term goals ([RPGWatch](https://rpgwatch.com/articles/battle-brothers-review-411.html)) | Contract outcomes kept in the save (like the rival's); an advance is a rule in `merccontract.cpp` |
+| Jagged Alliance 2 | Hire contracts that come up for renewal; an unhappy pilot asks for more or leaves ([Turn Based Lovers](https://turnbasedlovers.com/review/jagged-alliance-2-cult-classic-review/)). Personalities with rules: a pilot refuses to sign while you employ one they hate | Pilot wages and a renewal rule; hiring is phase 3 |
+| MechWarrior 5 | Conflict zones are **fixed** regions along faction borders, each with a reputation level that sets difficulty, pay and tonnage. Repairs at the front cost more and take longer (from +20% cost at the easiest zone to +300% at the hardest), and front markets are thin, so the loop is front for money, hub for repairs ([Sarna](https://cfw.sarna.net/wiki/Conflict_Zones)). Faction standing moves prices by up to 25% *(summary)* | A tier and a repair markup per world in `merc.fit`; prices by standing in the shop |
+
+Warnings from the same games: reputation that buys nothing concrete is ignored
+(the BattleTech developers said so of their own *(summary)*), and MW5's career
+mode was faulted for repetitive generated missions *(summary)*. So standing must
+change prices or which contracts appear, and contracts need the branching above.
+
+### The mobile home base
+
+| Game | What to copy | Needs here |
+|---|---|---|
+| HBS BattleTech, the Argo | Every module gives a bonus **and** raises the monthly bill, shown in one monthly report with a spending level the player sets (Spartan to Extravagant) that trades cost against morale ([Gaming Trend](https://gamingtrend.com/reviews/mechs-mayhem-and-death-from-above-battletech-review/)). The ship is captured as a derelict in a story mission and restored for the rest of the game ([Sarna](https://www.sarna.net/wiki/BattleTech_(Video_Game)/Capture_the_Argo)). Its rooms are its menus. Mechs in storage cost no upkeep | Upkeep per jump (our unit of time) in the merc rules; a hub screen; a "capture the jumpship" contract could open the mode |
+| XCOM 2, the Avenger | Wreckage to clear before a module can go in, which paces the building ([Worthplaying](https://worthplaying.com/article/2016/2/5/reviews/98362-pc-review-xcom-2/)). A few named staff assigned to jobs | Sealed decks as a state per deck; staff could be techs from the existing pilot pool, or left out |
+| FTL | Each jump costs fuel and lets a threat advance, so routes are planned ([Game Rant](https://gamerant.com/ftl-faster-than-light-reviews/)). FTL's designers cut anything that did not serve the feeling of being a captain ([postmortem](https://www.gamedeveloper.com/design/designing-without-a-pitch---an-em-ftl-em-postmortem)) | Jump cost exists; the threat should be soft here (creditors, a faction's heat), not run-ending |
+| Darkest Dungeon, the hamlet | Recovery takes a unit out of the next mission, so a bench is needed and the med bay matters ([Tampere Playlab](https://blogs.tuni.fi/playlab/game-reviews/darkest-dungeon-stress-disease-and-desperation/)). Each building upgrades with its own kind of loot ([wiki](https://darkestdungeon.wiki.gg/wiki/Hamlet)) | Injured pilots sitting out a contract: a rule, pilot screens exist. Module parts as salvage is possible later |
+
+The Argo's documented weakness: the tree is short and finished early, top morale
+modules do nothing once morale is capped, and extra mech bays felt pointless when
+only four mechs deploy (Steam threads, player opinion). So every module needs a
+reason all game, the hangar must matter because the dropship and the bench
+matter, and the bigger dropship is the late sink.
+
+### Exploring a world
+
+| Game | What to copy | Needs here |
+|---|---|---|
+| Mount & Blade II: Bannerlord | Sites and parties appear within sight range, and a skill (Scouting) widens it and finds hidden camps ([fextralife](https://mountandblade2bannerlord.wiki.fextralife.com/Eye+For+Ambush)). Criticised: a big, plain map where travel is busywork ([TheSixthAxis](https://www.thesixthaxis.com/2022/11/22/mount-blade-2-bannerlord-review/)) | Sensor towers and a scout mech as the skill; fog of war exists |
+| Wasteland 3 | Every encounter is named first, with choices: evade (a skill check), ambush first, fight, talk ([Gamepressure](https://www.gamepressure.com/wasteland-3/events-what-is-a-random-event/z8d95f)). Game Informer still found random encounters mostly annoying ([review](https://gameinformer.com/review/wasteland-3/wasteland-3-review-a-cold-day-in-hell)). Areas opened by upgrading the vehicle | A choice on the board before a patrol fight; some worlds closed until the dropship is upgraded |
+| Kenshi | A few named, permanent world states (a pirate base destroyed, raids fall), told by rumour ([wiki](https://kenshi.wiki/w/World_States)). Criticised for little worth finding | A short list of world flags in the save, each tied to a site |
+| Breath of the Wild | Important places are tall and seen from afar, and towers were placed where testers got bored ([Nintendo Life on the CEDEC 2017 talk](https://www.nintendolife.com/news/2017/10/zelda_breath_of_the_wilds_ingenious_design_is_all_about_triangles_apparently)) | Each site marked by something tall (a mast, smoke, a wreck), with small sites between |
+
+### Rivals and story from systems
+
+**Shadow of Mordor's Nemesis system.** Each enemy keeps a small record (rank, power,
+strengths, weaknesses, scars), a lucky killer is promoted, and survivors taunt
+the player about the last fight ([Digital Trends](https://www.digitaltrends.com/gaming/middle-earth-shadow-mordor-review/)).
+The developers note that it works only while the player can lose: it fails when
+the player steamrolls ([Game Developer](https://www.gamedeveloper.com/design/upgrading-the-nemesis-system-for-i-middle-earth-shadow-of-war-i-)),
+and it was simplified once by cutting faction morale ratings
+([Game Informer](https://www.gameinformer.com/b/news/archive/2015/01/20/shadow-of-mordor-s-nemesis-system-was-once-a-bit-more-complicated.aspx)).
+What to copy: a log entry per fight, quoted in the next briefing, and a rival who
+improves on a win. The slice's rival already does a version of this.
+
+**Patent: a design note, not legal advice.** Warner Bros. holds US 10,926,179
+on the Nemesis system, granted 23 February 2021
+([Patent Arcade](https://www.patentarcade.com/2021/02/warner-brothers-granted-patent-for-nemesis-system-from-middle-earth-video-games.html)),
+with expiry reported as 2035 or August 2036
+([TechRadar](https://www.techradar.com/gaming/shadow-of-mordors-nemesis-system-will-remain-warner-bros-property-until-2036)).
+As summarised there, the main claim concerns an interaction with one hostile
+character changing the parameters of a second, with the player told what changed.
+The slice's single rival, changed by fights with the player, looks further from
+that than a roster where one enemy's fate promotes another. Before rivals grow
+into a hierarchy, someone should read the actual claims. Nobody here has.
+
+### Campaigns that span eras
+
+| Game | What to copy | Needs here |
+|---|---|---|
+| Crusader Kings III | Two kinds of progress: what dies with a person (traits, skills) and what the dynasty keeps (legacy perks bought with renown) ([ACOUP](https://acoup.blog/2022/09/16/collections-teaching-paradox-crusader-kings-iii-part-i-making-it-personal/)) | Pilots mortal across an era jump; a company legacy kept in the save |
+| Total War: Warhammer III | Late-game crises (invasions) to stop a won campaign turning into a slog, with timing the player can set *(summary, PC Gamer)*. GameSpot faulted campaigns won hours before they end *(summary)* | Era crises fit the timeline: the Clan invasion, a civil war. Contract tables per era |
+| Massive Chalice | Veterans retire to found houses whose heirs inherit traits; a famous hero's weapon becomes a family relic. Reviewers named the bloodline its best feature ([Wikipedia](https://en.wikipedia.org/wiki/Massive_Chalice)); some found the middle a slog | A retired pilot trains a recruit; a named heirloom mech |
+| Fire Emblem: Genealogy of the Holy War | An explicit inheritance rule with a fallback: a missing heir is replaced by a weaker substitute, never a lost campaign ([Fire Emblem Wiki](https://www.fireemblemwiki.org/wiki/Inheritance)) | The dynasty's handover needs a default heir |
+
+### RTS campaigns with a strategic layer (closest to MC2)
+
+| Game | What to copy | Needs here |
+|---|---|---|
+| Dawn of War II: Chaos Rising | Four named squads instead of an army, levelling and looting gear; a corruption meter per squad, fed by choices, picks the traitor ([VideoGamer](https://www.videogamer.com/reviews/warhammer-40000-dawn-of-war-ii-chaos-rising-review)). The base game was faulted for reused maps and repeated missions ([Wikipedia](https://en.wikipedia.org/wiki/Warhammer_40,000:_Dawn_of_War_II)) | A drift value per pilot (loyalty, greed) in the save, with a payoff such as desertion |
+| Company of Heroes 2: Ardennes Assault | Company strength carries between battles; reinforcing costs veterancy; beaten enemies fall back and reinforce neighbours, so the order of attacks matters ([TheSixthAxis](https://www.thesixthaxis.com/2014/11/17/company-of-heroes-2-ardennes-assault-review/)). Criticised: permanent loss with no manual save felt unfair | Carried damage is phase 2; the gentle failure rule already answers the criticism |
+| MechCommander (1998) | A bonus for dropping under the weight limit, and salvage at the heart of the economy ([Wikipedia](https://en.wikipedia.org/wiki/MechCommander)) | Drop weight exists; the bonus is one rule |
+
+### What this changes in the plan
+
+The surveyed games agree on a few things, and they reorder phases 2 and 3:
+
+1. **Everything costs upkeep, and time is jumps.** Modules, mechs in service and
+   pilots raise a bill paid per jump (the Argo, Battle Brothers). This is the
+   spine of the jumpship and the reason to keep taking contracts.
+2. **The contract choice is pay against salvage**, made on the board before the
+   drop (BattleTech). MC2's salvage makes it cheap.
+3. **Losses carry over, with a way back** (Ardennes Assault, Fire Emblem):
+   damage and injured pilots sit out the next drop, the bench and the med bay
+   matter, and the guild's stake stays the floor.
+4. **Worlds have a tier and a repair markup** (MW5): money at the front, repairs
+   at the hub, and standing that changes prices.
+5. **Contracts remember** (Battle Brothers, Kenshi): outcomes change later offers
+   and set world flags; the rival quotes the last fight (Nemesis).
+6. **Cheap rules first:** the under-weight bonus (MechCommander) and the advance
+   (Battle Brothers) are a few lines each in `merccontract.cpp`, unit-testable.
+
+Left for later: exploration encounters with a choice (Wasteland 3), legacy and
+heirs for the dynasty (CK3, Massive Chalice), late-game era crises (Total War),
+and pilot drift (Chaos Rising).
 
 ## Approach: phases
 
