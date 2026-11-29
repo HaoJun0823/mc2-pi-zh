@@ -45,7 +45,11 @@ enum MC_TextureKey
 //Can store up to 1024 8x8 textures in 1 256x256.
 #define MC_MAXTEXTURES				4096
 #define CACHED_OUT_HANDLE			0xFFFFFACE		//If this value is in gosTextureHandle, texture is cached out and must be cached in.
-#define MAX_MC2_GOS_TEXTURES		750
+// Textures on the GPU at once. 750 in 2001 (a Direct3D-era handle budget);
+// in a headset more than that are drawn within one game step (Dark Gray at
+// fog 75), and then every new texture failed. Unused ones are still freed
+// after 2 seconds (update()), so the cap only matters when a view needs them.
+#define MAX_MC2_GOS_TEXTURES		2048
 #define TEXTURE_CACHE_SIZE			(40*1024*1024)	//Extra space here to facilitate editting
 #define MAX_CACHE_SIZE				(40*1024*1024)	//Actual amount map must run in!
 #define MC_MAXFACES					50000
@@ -193,6 +197,15 @@ struct MC_TextureNode
 	
 	DWORD get_gosTextureHandle (void);				//If texture is not in VidRAM, cache a texture out and cache this one in.
 
+	// Rough GPU size, for the log: a cached texture's width holds its
+	// byte count, a plain one is square and 32-bit
+	int64_t approxBytes (void) const
+	{
+		if (width > 0xf0000000)
+			return int64_t(width & 0x0fffffff);
+		return (width < 0x10000) ? int64_t(width) * int64_t(width) * 4 : 0;
+	}
+
 };
 
 //---------------------------------------------------------------------------
@@ -337,6 +350,7 @@ struct TG_HWSceneData {
     float cam_pos[4];
     float fog_color[4];
     vec4 baseVertexColor;
+    float vr_edge[4];   // VR, vr_edge_fade.h: centre x, z, start, 1 / width; 0 otherwise
 };
 
 typedef TG_HWSceneData* TG_HWSceneDataPtr;
@@ -1063,8 +1077,16 @@ class MC_TextureManager
         // returns index at which this light structure was added
         // ( if same one was found, then that index is returned and nothing is added)
 
+		// this game step's meshes are all on the nodes (TG_Shape::onMeshList)
+		bool meshesRecorded (void)
+		{
+			return meshesRecorded_;
+		}
+
 		void clearArrays (void)
 		{
+			meshesRecorded_ = false;
+
 			for (long i=0;i<MC_MAXTEXTURES;i++)
 			{
 				masterTextureNodes[i].vertexData = NULL;
@@ -1086,8 +1108,11 @@ class MC_TextureManager
 			nextAvailableVertexNode = 0;
 			nextAvailableHardwareVertexNode = 0;
 
-			gvManager->reset();
-			rsManager->reset();
+			// (a mission that never started has neither when it is destroyed)
+			if (gvManager)
+				gvManager->reset();
+			if (rsManager)
+				rsManager->reset();
 		}
 		
 		//Sends down the triangle lists
@@ -1095,6 +1120,7 @@ class MC_TextureManager
 
 		//Draws the GPU mesh nodes that have all of mustHave and none of mustNotHave
 		void renderHardwareNodes (DWORD mustHave, DWORD mustNotHave);
+		bool meshesRecorded_ = false;
 
 		DWORD getWidth( DWORD nodeId )
 		{
@@ -1110,6 +1136,7 @@ class MC_TextureManager
 		// DO NOT want to implement a priority system at all.
 		// Returns FALSE if no texture can be cached out this frame. 
 		bool flushCache (void);
+		void logFullCache (void);
 		
 		//-----------------------------------------------------------------------
 		// This routine will run through the TXM Cache on a regular basis and free

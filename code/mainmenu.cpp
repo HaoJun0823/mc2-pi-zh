@@ -49,7 +49,11 @@ bool	MainMenu::bDrawMechlopedia = false;;
 void SplashIntro::init()
 {
 	FullPathFileName path;
-	path.init( artPath, "mcl_splashscreenintro", ".fit" );
+	// wolfman-MC2X's own intro; it also ships a leftover mcl_splashscreenintro.fit
+	// whose art it lacks (drawn as a white box). Stock and Omnitech have no such file.
+	path.init( artPath, "mc2x_screenintro", ".fit" );
+	if ( !fileExists( path ) )
+		path.init( artPath, "mcl_splashscreenintro", ".fit" );
 
 	FitIniFile file;
 	if ( NO_ERR != file.open( path ) )
@@ -235,6 +239,20 @@ void MainMenu::setDrawBackground( bool bNewDrawBackground )
 	}
 }
 
+// Closes the save/load/campaign dialog: back to the menu, or to the game
+void MainMenu::closeSaveDialog()
+{
+	LogisticsSaveDialog::instance()->end();
+	bSave = bLoad = bLoadCampaign = 0 ;
+	if ( !bDrawBackground )
+		status = NEXT;
+	else
+	{
+		beginAnim.begin();
+		endAnim.end();
+	}
+}
+
 int	MainMenu::handleMessage( unsigned long what, unsigned long who )
 {
 	switch ( who )
@@ -255,8 +273,10 @@ int	MainMenu::handleMessage( unsigned long what, unsigned long who )
 				LogisticsSaveDialog::instance()->beginCampaign();
 				if ( LogisticsSaveDialog::instance()->isDone() )
 				{
-					LogisticsData::instance->startNewCampaign( LogisticsSaveDialog::instance()->getFileName());
-					status = RESTART;
+					if ( LogisticsData::instance->startNewCampaign( LogisticsSaveDialog::instance()->getFileName()) )
+						status = RESTART;
+					else
+						closeSaveDialog(); // it logged why
 				}
 			}
 			break;
@@ -401,7 +421,7 @@ int	MainMenu::handleMessage( unsigned long what, unsigned long who )
 				char pID[64];
 				sprintf( pID, "INVALID ID" );
 				gos_LoadDataFromRegistry("PID", pID, &pIDLen);
-				sprintf( lawyerBabble, realText, pID );
+				snprintf(lawyerBabble,sizeof(lawyerBabble), realText, pID );
 				LogisticsLegalDialog::instance()->setText( lawyerBabble );
 				LogisticsLegalDialog::instance()->begin();
 				LogisticsLegalDialog::instance()->setFont( IDS_LAWYER_BABBLE_FONT );				
@@ -435,8 +455,6 @@ void MainMenu::update()
 	}
 	else
 		getButton( MM_MSG_SAVE )->disable( false );
-
-	getButton( MM_MSG_MULTIPLAYER )->disable( true );
 
 	if ( introMovie )
 	{
@@ -545,8 +563,10 @@ void MainMenu::update()
 			}
 			else if ( bLoadCampaign )
 			{
-				LogisticsData::instance->startNewCampaign( LogisticsSaveDialog::instance()->getFileName());
-				status = endResult = RESTART;
+				if ( !LogisticsData::instance->startNewCampaign( LogisticsSaveDialog::instance()->getFileName()) )
+					closeSaveDialog(); // it logged why
+				else
+					status = endResult = RESTART;
 //				background.beginFadeOut( 1.0f );
 //				beginFadeOut( 1.0f );
 				bLoadCampaign = 0;
@@ -572,15 +592,7 @@ void MainMenu::update()
 		else if ( LogisticsSaveDialog::instance()->getStatus() == LogisticsScreen::NO &&
 			LogisticsSaveDialog::instance()->isDone())
 		{
-			LogisticsSaveDialog::instance()->end();
-			bSave = bLoad = bLoadCampaign = 0 ;
-			if ( !bDrawBackground )
-				status = NEXT;
-			else
-			{
-				beginAnim.begin();
-				endAnim.end();
-			}
+			closeSaveDialog();
 		}
 		return;
 	}
@@ -865,7 +877,7 @@ void MainMenu::setHostLeftDlg( const char* playerName )
 	char formatStr[256];
 
 	cLoadString( IDS_PLAYER_LEFT, leaveStr, 255 );
-	sprintf( formatStr, leaveStr, playerName );
+	snprintf(formatStr,sizeof(formatStr), leaveStr, playerName );
 
 	LogisticsOneButtonDialog::instance()->setText( IDS_PLAYER_LEFT,
 					IDS_DIALOG_OK, IDS_DIALOG_OK );

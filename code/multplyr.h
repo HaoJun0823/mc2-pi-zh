@@ -1519,6 +1519,20 @@ class MultiPlayer : public MultiPlayerState {
 		// After the mission has loaded, before it starts: waits for everyone else's.
 		void waitForNetStart (void);
 
+		// The same, a frame at a time: 0 still waiting, 1 started, -1 it will not start.
+		long pollNetStart (void);
+
+		// The lobby behind the screens (hostSession, joinSession): the host's Launch. False,
+		// with the lobby still open, if the game cannot start after all.
+		bool launchNetLobby (void);
+
+		// Who loads what, from playerInfo: a team per commander, unless a lobby put two on one.
+		// The number of players.
+		long commandersForLoad (char commandersToLoad[MAX_MC_PLAYERS][3]);
+		// In a game without quickstart, once the mission has loaded with none of the map's units:
+		// every player's chosen units, the same on every machine. How many were made.
+		long addNetForces (void);
+
 		// True with connections to other players, false for -nethost alone.
 		bool isNetworked (void);
 
@@ -1707,6 +1721,11 @@ class MultiPlayer : public MultiPlayerState {
 		bool resultsFrameDone (void);
 
 		bool supportRequestPending (void);
+
+		// a lobby with no screens, for tests and a command line: everyone is ready as soon as
+		// they can be, and the game launches when all maxPlayers are in. The client learns the map.
+		void hostNetLobby (long maxPlayers, unsigned short port, const char* missionName, const char* dialAddress = NULL, unsigned short dialPort = 0);
+		void joinNetLobby (const char* address, unsigned short port, char* missionName, size_t missionNameSize);
 
 		// this machine's commander took back a support vehicle not yet called
 		void refundResources (long cost);

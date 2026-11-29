@@ -16,6 +16,10 @@
 #include"turret.h"
 #endif
 
+#include"typename.h"
+
+#include"movemgr.h"
+
 #ifndef GAMESOUND_H
 #include"gamesound.h"
 #endif
@@ -230,6 +234,7 @@ long TurretType::init (FilePtr objFile, unsigned long fileSize) {
 	//------------------------------------------------------------------
 	// Initialize the base object Type from the current file.
 	result = ObjectType::init(&bldgFile);
+	turretTypeName = typeNameId(bldgFile, turretTypeName);
 	return(result);
 }
 	
@@ -556,9 +561,14 @@ long Turret::update (void)
 		// if not, find parent in ObjMgr and get its pointer.
 		if ((parentId != 0xffffffff) && (parentId != 0))
 		{
-			parent = ObjectManager->findByCellPosition((parentId>>16),(parentId & 0x0000ffff))->getWatchID();
-			ObjectManager->getByWatchID(parent)->setFlag(OBJECT_FLAG_CAPTURABLE, true);
-			gosASSERT(parent != 0);
+			// a building only: in wolfman-MC2X maps another object can come first
+			// in that cell; none leaves parent 0 (GameObjectManager logs it)
+			GameObjectPtr parentObj = ObjectManager->findByCellPosition((parentId>>16),(parentId & 0x0000ffff), BUILDING);
+			if (parentObj)
+			{
+				parent = parentObj->getWatchID();
+				parentObj->setFlag(OBJECT_FLAG_CAPTURABLE, true);
+			}
 		}
 		threatRating = (short)((TurretType*)getObjectType())->punch;
 		calcFireRanges();
@@ -1242,9 +1252,11 @@ Stuff::Vector3D Turret::getPositionFromHS (long nodeId)
 //---------------------------------------------------------------------------
 Stuff::Vector3D Turret::getLOSPosition (void)
 {
-	Stuff::Vector3D nodePos = appearance->getWeaponNodePosition(0);
+	// the worker leaves the appearance alone: startWorker has just had this run
+	if (!MovePathManager::onWorker())
+		losNodeZ = appearance->getWeaponNodePosition(0).z;
 	Stuff::Vector3D losPos = position;
-	losPos.z = nodePos.z;
+	losPos.z = losNodeZ;
 	return(losPos);
 }
 
@@ -1377,7 +1389,7 @@ void Turret::fireWeapon (GameObjectPtr target, long weaponId) {
 		bool indirectFireWeapon = false;
 		
 		//--------------------------------------------------------------------
-		for (long i=0;i<20;i++)
+		for (long i=0;i<Mover::MAX_INDIRECT_FIRE_WEAPONS;i++)
 		{
 			if (Mover::IndirectFireWeapons[i] == ((TurretTypePtr)getObjectType())->weaponMasterId[weaponId])
 			{
@@ -1654,48 +1666,16 @@ void Turret::fireWeapon (GameObjectPtr target, long weaponId) {
 					//-------------------------------------------------------------------------------------------
 					// If we missed, pick sights away from the target and check LOS to each one.  If all are
 					// invisible, just hit the target with zero points of damage.
-					float missRadius = target ? 25.0 : 5.0;
-
-					Stuff::Vector3D positionOffset = target->getPosition();
-					positionOffset.x += missRadius;
-					positionOffset.z = land->getTerrainElevation(positionOffset);
-
-					bool canSeeHit = lineOfSight(positionOffset,true);
-
+					Stuff::Vector3D positionOffset;
+					bool canSeeHit = pickMissPoint(target, NULL, positionOffset);
 					if (!canSeeHit)
 					{
-						positionOffset.x -= (missRadius * 2.0f);
-						positionOffset.z = land->getTerrainElevation(positionOffset);
-
-						canSeeHit = lineOfSight(positionOffset,true); 
-
-						if (!canSeeHit)
-						{
-							positionOffset.x += missRadius;
-							positionOffset.y += missRadius;
-
-							positionOffset.z = land->getTerrainElevation(positionOffset);
-
-							canSeeHit = lineOfSight(positionOffset,true);
-
-							if (!canSeeHit)
-							{
-								positionOffset.y -= (missRadius * 2.0f);
-								positionOffset.z = land->getTerrainElevation(positionOffset);
-
-								canSeeHit = lineOfSight(positionOffset,true);
-
-								if (!canSeeHit)
-								{
-									//OK, no miss location is visible.  Hit the target with ZERO damage!!
-									curShotInfo.init(this->getWatchID(),
-													 weaponMasterId,
-													 0.0f,
-													 -1,
-													 entryAngle);
-								}
-							}
-						}
+						//OK, no miss location is visible.  Hit the target with ZERO damage!!
+						curShotInfo.init(this->getWatchID(),
+										 weaponMasterId,
+										 0.0f,
+										 -1,
+										 entryAngle);
 					}
 		
 					//-------------------------------------------------------------------------
@@ -1745,48 +1725,16 @@ void Turret::fireWeapon (GameObjectPtr target, long weaponId) {
 				//-------------------------------------------------------------------------------------------
 				// If we missed, pick sights away from the target and check LOS to each one.  If all are
 				// invisible, just hit the target with zero points of damage.
-				float missRadius = target ? 25.0 : 5.0;
-
-				Stuff::Vector3D positionOffset = target->getPosition();
-				positionOffset.x += missRadius;
-				positionOffset.z = land->getTerrainElevation(positionOffset);
-
-				bool canSeeHit = lineOfSight(positionOffset,true);
-
+				Stuff::Vector3D positionOffset;
+				bool canSeeHit = pickMissPoint(target, NULL, positionOffset);
 				if (!canSeeHit)
 				{
-					positionOffset.x -= (missRadius * 2.0f);
-					positionOffset.z = land->getTerrainElevation(positionOffset);
-
-					canSeeHit = lineOfSight(positionOffset,true); 
-
-					if (!canSeeHit)
-					{
-						positionOffset.x += missRadius;
-						positionOffset.y += missRadius;
-
-						positionOffset.z = land->getTerrainElevation(positionOffset);
-
-						canSeeHit = lineOfSight(positionOffset,true);
-
-						if (!canSeeHit)
-						{
-							positionOffset.y -= (missRadius * 2.0f);
-							positionOffset.z = land->getTerrainElevation(positionOffset);
-
-							canSeeHit = lineOfSight(positionOffset,true);
-
-							if (!canSeeHit)
-							{
-								//OK, no miss location is visible.  Hit the target with ZERO damage!!
-								shotInfo.init(this->getWatchID(),
-											 weaponMasterId,
-											 0.0f,
-											 -1,
-											 entryAngle);
-							}
-						}
-					}
+					//OK, no miss location is visible.  Hit the target with ZERO damage!!
+					shotInfo.init(this->getWatchID(),
+								 weaponMasterId,
+								 0.0f,
+								 -1,
+								 entryAngle);
 				}
 									
 				//-------------------------------------------------------------------------

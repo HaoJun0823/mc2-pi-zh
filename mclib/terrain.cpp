@@ -14,6 +14,8 @@
 #include"terrain.h"
 #endif
 
+#include"vr_edge_fade.h"
+
 #ifndef VERTEX_H
 #include"vertex.h"
 #endif
@@ -59,6 +61,7 @@
 #endif
 
 #include <float.h>
+#include<utils/str_bounded.h>
 
 //---------------------------------------------------------------------------
 // Static Globals
@@ -91,6 +94,7 @@ long						Terrain::halfVerticesMapSide = 0;
 long						Terrain::realVerticesMapSide = 0;
 
 Stuff::Vector3D				Terrain::mapTopLeft3d;					//Calced during load.
+bool						Terrain::eyeSignedW = false;
 
 UserHeapPtr					Terrain::terrainHeap = NULL;			//Setup at load time.
 char *						Terrain::terrainName = NULL;
@@ -397,7 +401,7 @@ long Terrain::init( unsigned long verticesPerMapSide, PacketFile* pakFile, unsig
 		char baseName[256];
 		if (pakFile)
 		{
-			_splitpath(pakFile->getFilename(),NULL,NULL,baseName,NULL);
+			splitPathName(pakFile->getFilename(),baseName,sizeof(baseName));
 		}
 		else
 		{
@@ -936,6 +940,11 @@ extern bool InEditor;
 //---------------------------------------------------------------------------
 bool Terrain::isInWindow (const Stuff::Vector3D& pos)
 {
+	if (gos_IsVR())		//round, as drawn, and inside the square (vr_edge_fade.h)
+	{
+		const Stuff::Vector3D centre = eye->getPosition();
+		return vr_edge_fade::pointInCircle(visibleVerticesPerSide, worldUnitsPerVertex, pos.x - centre.x, pos.y - centre.y);
+	}
 	const float column = (pos.x - mapTopLeft3d.x) * oneOverWorldUnitsPerVertex;
 	const float row = (mapTopLeft3d.y - pos.y) * oneOverWorldUnitsPerVertex;
 	const Stuff::Vector2DOf<float> topLeft = mapData->getTopLeftVertex();
@@ -961,12 +970,21 @@ void Terrain::geometry (void)
 	cameraPos.y = eye->getCameraOrigin().z;
 	cameraPos.z = eye->getCameraOrigin().y;
 
+	eyeSignedW = false;		//the game camera's projection below: w unsigned
+
 	float vClipConstant = eye->verticalSphereClipConstant;
 	float hClipConstant = eye->horizontalSphereClipConstant;
 
 	// box around every vertex in the list, for Camera::cullTerrainLights()
 	Stuff::Vector3D boxMin(FLT_MAX, FLT_MAX, FLT_MAX);
 	Stuff::Vector3D boxMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+
+	//VR: the ground fades out before the window's edge (vr_edge_fade.h); on
+	//the tabletop it ends at the round window's tiles instead, as the fade
+	//goes to the fog colour, a misty ring over the room
+	const bool vrEdge = gos_IsVR() && !gos_GetVRTabletop();
+	const vr_edge_fade::Range vrEdgeRange = vr_edge_fade::rangeFor(visibleVerticesPerSide, worldUnitsPerVertex);
+	const Stuff::Vector3D vrEdgeCentre = eye->getPosition();
 
  	long i=0;
 	for (i=0;i<numberVertices;i++)
@@ -983,6 +1001,7 @@ void Terrain::geometry (void)
 		// Should weed out VAST overwhelming majority of vertices!
 		bool onScreen = false;
 		bool gameOnScreen = true;		//the game camera's own answer (VR: see below)
+		bool vrCorner = false;			//VR: left out of the round window, not drawn
 	
 		//-----------------------------------------------------------------
 		// Find angle between lookVector of Camera and vector from camPos
@@ -1040,7 +1059,9 @@ void Terrain::geometry (void)
 			if (gos_IsVR())
 			{
 				gameOnScreen = onScreen && eye->isInFront(vPosition);
-				onScreen = true;
+				//except the corners the round window leaves out (vr_edge_fade.h)
+				vrCorner = !vr_edge_fade::vertexInCircle(visibleVerticesPerSide, i % visibleVerticesPerSide, i / visibleVerticesPerSide);
+				onScreen = !vrCorner;
 			}
 
 			if (onScreen)
@@ -1058,6 +1079,13 @@ void Terrain::geometry (void)
 					currentVertex->hazeFactor = 0.0f;
 				}
 				
+				if (vrEdge)
+				{
+					const float edgeFade = vr_edge_fade::amount(vrEdgeRange, currentVertex->vx - vrEdgeCentre.x, currentVertex->vy - vrEdgeCentre.y);
+					if (edgeFade > currentVertex->hazeFactor)
+						currentVertex->hazeFactor = edgeFade;
+				}
+
 				//---------------------------------------
 				// Vertex is at edge of world or beyond.
 				Stuff::Vector3D vPos(currentVertex->vx,currentVertex->vy,currentVertex->pVertex->elevation);
@@ -1120,7 +1148,8 @@ void Terrain::geometry (void)
 		if (currentVertex->clipInfo && gameOnScreen)
 			currentVertex->calcThisFrame |= 8;
 
-		if (currentVertex->clipInfo && gameOnScreen)				//ONLY set TRUE ones.  Otherwise we just reset the FLAG each vertex!
+		//a corner the round window does not draw is still in play if the game camera sees it
+		if ((currentVertex->clipInfo || vrCorner) && gameOnScreen)				//ONLY set TRUE ones.  Otherwise we just reset the FLAG each vertex!
 		{
 			setObjBlockActive(currentVertex->getBlockNumber(), true);
 			setObjVertexActive(currentVertex->vertexNum,true);
@@ -1198,8 +1227,10 @@ void Terrain::geometry (void)
 // this frame, with the current eye camera. Which vertices and quads draw
 // (clipInfo) stays the logic camera's, so the texture manager's vertex counts
 // from the update still fit. Nothing else geometry() does is repeated.
-void Terrain::projectForEye (void)
+void Terrain::projectForEye (bool signedW)
 {
+	//a VR eye: w keeps its sign, so the GPU clips ground near the eye (TerrainQuad::draw)
+	eyeSignedW = signedW;
 	VertexPtr currentVertex = vertexList;
 	Stuff::Vector4D screenPos;
 	for (long i=0;i<numberVertices;i++,currentVertex++)
@@ -1207,7 +1238,10 @@ void Terrain::projectForEye (void)
 		if (currentVertex->calcThisFrame & 4)
 		{
 			Stuff::Vector3D vertex3D(currentVertex->vx,currentVertex->vy,currentVertex->pVertex->elevation);
-			eye->projectZ(vertex3D,screenPos);
+			if (signedW)
+				eye->projectZSigned(vertex3D,screenPos);
+			else
+				eye->projectZ(vertex3D,screenPos);
 			currentVertex->px = screenPos.x;
 			currentVertex->py = screenPos.y;
 			currentVertex->pz = screenPos.z;
@@ -1217,7 +1251,10 @@ void Terrain::projectForEye (void)
 		if (currentVertex->calcThisFrame & 2)
 		{
 			Stuff::Vector3D vertex3D(currentVertex->vx,currentVertex->vy,currentVertex->wElevation);
-			eye->projectZ(vertex3D,screenPos);
+			if (signedW)
+				eye->projectZSigned(vertex3D,screenPos);
+			else
+				eye->projectZ(vertex3D,screenPos);
 			currentVertex->wx = screenPos.x;
 			currentVertex->wy = screenPos.y;
 			currentVertex->wz = screenPos.z;

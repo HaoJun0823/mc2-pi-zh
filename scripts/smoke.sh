@@ -27,6 +27,9 @@
 #                     walks below (walk 1 for MechCommander Omnitech data
 #                     when the game dir has it)
 #   --timeout S       seconds before a run counts as hung (default: 300)
+#   --screen WxH      Xvfb screen size (default: 800x600); larger for a game
+#                     dir whose options.cfg asks for more (wolfman-MC2X
+#                     needs 1024x768 or more)
 #   --log-dir DIR     where to keep per-run logs (default: ./smoke-logs)
 #   --display         run on the current display instead of Xvfb (to watch)
 #   --deterministic   run each mission with -deterministic (fixed game step
@@ -99,6 +102,7 @@ UI_WALKS=""
 UI_SET=0
 FRAMES=600
 TIMEOUT=300
+SCREEN=800x600
 LOG_DIR="$PWD/smoke-logs"
 USE_DISPLAY=0
 DETERMINISTIC=0
@@ -112,6 +116,7 @@ while [ $# -gt 0 ]; do
         --frames)    FRAMES="$2"; shift 2 ;;
         --ui)        UI_WALKS="$2"; UI_SET=1; shift 2 ;;
         --timeout)   TIMEOUT="$2"; shift 2 ;;
+        --screen)    SCREEN="$2"; shift 2 ;;
         --log-dir)   LOG_DIR="$2"; shift 2 ;;
         --display)   USE_DISPLAY=1; shift ;;
         --deterministic) DETERMINISTIC=1; shift ;;
@@ -183,13 +188,20 @@ else
     # The game's resolution (800x600, minprefs.cfg). -autoexit runs are
     # windowed at that size anyway (FullScreen is ignored), so the screen
     # size only has to be big enough.
-    RUN=(xvfb-run -a -s "-screen 0 800x600x24")
+    RUN=(xvfb-run -a -s "-screen 0 ${SCREEN}x24")
 fi
 
 # Log lines that mean something went wrong even if the game kept running.
 # STOP is not anchored: stderr is unbuffered and stdout is not, so a STOP
 # can land in the middle of a line of buffered stdout output.
 BAD='OpenGL Error|: ERROR: |STOP: |FATAL|runtime error: |ERROR: AddressSanitizer|ERROR: LeakSanitizer'
+
+# bad_lines LOG: the lines matching BAD, leaving out [OBJECTIVE] lines, which
+# quote mission text ("STOP: hold fire" is a briefing, not an error). The game
+# flushes each of them as it prints it, so a STOP cannot land inside one.
+bad_lines() {
+    grep -v '^\[OBJECTIVE\]' "$1" | grep -E "$BAD"
+}
 
 failed=0
 
@@ -211,7 +223,7 @@ run_game() {
 report() {
     local name="$1" log="$2" summary="$3"
     local nbad
-    nbad=$(grep -cE "$BAD" "$log")
+    nbad=$(bad_lines "$log" | wc -l)
     [ "$nbad" -gt 0 ] && reasons+=("$nbad error line(s)")
 
     if [ ${#reasons[@]} -eq 0 ]; then
@@ -219,7 +231,7 @@ report() {
     else
         failed=1
         echo "FAIL $name (${secs}s): $(printf '%s; ' "${reasons[@]}")"
-        grep -E "$BAD" "$log" | sort | uniq -c | sort -rn | head -10 | sed 's/^/    /'
+        bad_lines "$log" | sort | uniq -c | sort -rn | head -10 | sed 's/^/    /'
         echo "    log: $log"
     fi
 }
@@ -236,7 +248,11 @@ EXTRA=()
 # spent in menus / loading.
 mission_checks() {
     local log="$1" name="$2" mline aline started
-    grep -q '^\[AUTOEXIT\]' "$log" || reasons+=("never reached $FRAMES frames")
+    # A mission won before the frames ran out (one played by a test brain,
+    # campaigns/testbed --autoplay) ends the run with "[MISSION] ended: won".
+    if ! grep -q '^\[AUTOEXIT\]' "$log" && ! grep -q '^\[MISSION\] ended: won' "$log"; then
+        reasons+=("never reached $FRAMES frames")
+    fi
     mline=$(grep -n -m1 '^\[MISSION\]' "$log" | cut -d: -f1)
     aline=$(grep -n -m1 '^\[AUTOEXIT\]' "$log" | cut -d: -f1)
     if [ -z "$mline" ] || { [ -n "$aline" ] && [ "$mline" -gt "$aline" ]; }; then
@@ -273,7 +289,7 @@ for m in "${MISSION_LIST[@]}"; do
     case "$m" in *" "*) arg="\"$m\"" ;; esac
     run_game "$log" -mission "$arg" -autoexit "$FRAMES" "${EXTRA[@]}"
     mission_checks "$log" "$m"
-    summary="$(grep -m1 '^\[AUTOEXIT\]' "$log")"
+    summary="$(grep -m1 -e '^\[AUTOEXIT\]' -e '^\[MISSION\] ended:' "$log")"
     if [ "$DETERMINISTIC" = 1 ]; then
         # A second run must end in the same game state: [STATEHASH] is the
         # game-state checksum after the last frame (GameOS, fixed step only).
@@ -283,7 +299,7 @@ for m in "${MISSION_LIST[@]}"; do
         log2="$LOG_DIR/$m.again.log"
         run_game "$log2" -mission "$arg" -autoexit "$FRAMES" "${EXTRA[@]}"
         mission_checks "$log2" "$m"
-        nbad2=$(grep -cE "$BAD" "$log2")
+        nbad2=$(bad_lines "$log2" | wc -l)
         [ "$nbad2" -gt 0 ] && reasons+=("$nbad2 error line(s) ($log2)")
         second=("${reasons[@]}")
         reasons=("${first[@]}")

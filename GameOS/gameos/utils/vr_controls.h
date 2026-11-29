@@ -57,6 +57,7 @@ void holdForClick(ClickHold& hold, float pull, float& u, float& v, float dragDis
 // origin along the unit vector dir first meets the ground: height(context,
 // x, y) is the ground's height there. Marches in steps of 'step' up to
 // maxDistance, then narrows the crossing down. False when it meets nothing.
+// A ray that starts under the ground counts from where it comes out.
 bool rayHitsGround(const float origin[3], const float dir[3], float (*height)(void* context, float x, float y),
                    void* context, float step, float maxDistance, float& distance);
 
@@ -69,6 +70,13 @@ bool rayHitsSphere(const float origin[3], const float dir[3], const float centre
 // a sphere.
 bool rayHitsBox(const float origin[3], const float dir[3], const float boxMin[3], const float boxMax[3],
                 float& distance, float* leaving = nullptr);
+
+// A sphere to point at a unit by, from the world box its selection box is
+// projected from (corners either way round): centred on the box, so the game's
+// own picking aimed at the centre lands inside the selection box, with a
+// radius of 1.2 times the box's largest half extent and at least minRadius.
+void boxPickSphere(const float corner0[3], const float corner1[3], float minRadius, float centre[3],
+                   float& radius);
 
 // The heading of an orientation: the angle about +y of its -z axis, seen
 // from above. Looking up or down and tilting the head do not change it.
@@ -106,6 +114,87 @@ enum : uint32_t {
     ZOOM_OUT = 1u << 7,
 };
 uint32_t stickActions(const float leftStick[2], const float rightStick[2], uint32_t previous);
+
+// A list scrolled with a stick (the right one, pointing at the interface):
+// held up or down it gives mouse wheel steps, positive up, as a wheel turned
+// away from you. One step as it passes the camera's threshold (above), then
+// after kScrollDelay seconds kScrollRate a second while it is held; a long
+// frame gives at most kScrollMaxSteps.
+const double kScrollDelay = 0.4;
+const double kScrollRate = 8.0;
+const int kScrollMaxSteps = 3;
+struct StickScroll {
+    int direction = 0;      // 1 up, -1 down, 0 not scrolling
+    double next = 0.0;      // when the next repeat is due
+};
+// The wheel steps for this frame, given the stick's y and the time in seconds.
+int scrollSteps(StickScroll& scroll, float stickY, double seconds);
+
+// The left stick as the game's camera keys see it. The view turns with the
+// head, but the arrow keys pan along the game camera's own heading (straight
+// ahead), so with the head turned round, pushing ahead panned backwards.
+// headYaw is the head's heading from straight ahead (yawOf, positive to the
+// left); the stick (x right, y ahead) turns by it, then stretches so its
+// larger axis is the whole push (a part push pans at any heading).
+void headRelativeStick(const float stick[2], float headYaw, float game[2]);
+
+// Press patterns on a tap button (one with no job while held): a click, a
+// double click (a second press within kDoubleClick seconds of a click's
+// release) and a long press (held kLongPress seconds). A button without a
+// long press clicks as it goes down; with one, it clicks on release, so a
+// long press never clicks first. A long press fires once, while still held.
+// The second press of a double click gives only PRESS_DOUBLE, and a third
+// press is a click again.
+enum : uint32_t {
+    PRESS_CLICK = 1u << 0,
+    PRESS_DOUBLE = 1u << 1,
+    PRESS_LONG = 1u << 2,
+};
+const double kDoubleClick = 0.3;
+const double kLongPress = 0.5;
+struct PressPattern {
+    bool down = false;
+    bool used = false;          // this press already gave a double or long press
+    double downAt = 0.0;
+    double clickUpAt = -1.0;    // when the last click's press ended (< 0: none)
+};
+// The events of one frame, given the button now and the time in seconds.
+uint32_t pressEvents(PressPattern& press, bool down, double seconds, bool hasLong);
+
+// A chord: a button pressed while a modifier on the other hand is held.
+// chordPress is true on the frame the button goes down with the modifier
+// held. From then until the modifier is let go, modifierUsed says the
+// modifier's own key should stay up; until the button is let go,
+// buttonInChord says the button's own press patterns should not see it.
+struct Chord {
+    bool modifierUsed = false;
+    bool buttonInChord = false;
+    bool buttonWas = false;
+};
+bool chordPress(Chord& chord, bool modifier, bool button);
+
+// Keys a button event presses once, with the Shift and Ctrl the game must see
+// with them. Each is held until the game has read the keyboard (its read
+// count moves on), then all keys are up for a frame so the next tap is a new
+// press. While a tap is held its Shift state wins over Shift held for other
+// reasons (turning the camera), so a next group is never a previous group.
+struct KeyTap {
+    int key = 0;            // SDL scancode
+    bool shift = false;
+    bool ctrl = false;
+};
+struct TapQueue {
+    enum { kSize = 4 };
+    KeyTap taps[kSize];
+    int count = 0;
+    bool holding = false;   // taps[0] is down, since the read count 'since'
+    uint32_t since = 0;
+};
+// A tap to press; dropped when kSize are already waiting.
+void pushTap(TapQueue& queue, const KeyTap& tap);
+// The tap to hold down this frame, given the game's keyboard read count;
+// nullptr when none (or for the frame between two taps).
+const KeyTap* currentTap(TapQueue& queue, uint32_t samples);
 
 }
 

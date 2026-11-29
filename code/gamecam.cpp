@@ -145,7 +145,8 @@ void GameCamera::render (void)
 		//----------------------------------------------------------
 		// Turn stuff on line by line until perspective is working.
 		
-		if (Environment.Renderer != 3)
+		//no sky on the tabletop (AR-TABLETOP.md): the room is round the battle
+		if (Environment.Renderer != 3 && !gos_GetVRTabletop())
 			BenchStage("world_sky",theSky->render(1));
 		
 		BenchStage("world_terrain",land->render());								//render the Terrain
@@ -184,6 +185,10 @@ void GameCamera::render (void)
 
 		if (useNonWeaponEffects)
 			BenchStage("world_weather",weather->render());				//Draw the weather
+
+		//VR: the drag box lies on the ground, seen by each eye
+		if (mission && mission->missionInterface)
+			mission->missionInterface->drawVRDragBox();
 	}
 
 	if (drawOldWay && !inMovieMode)
@@ -602,6 +607,17 @@ long GameCamera::update (void)
 	if (theSky)
 	{
 		Stuff::Vector3D pos = getPosition();
+
+		// VR: the ring is centred on the ground, and the camera is above its top,
+		// so all of it is below the horizon. A flat screen looks down and never
+		// knows; a headset looks up. Round the camera, the horizon is in the ring.
+		if (gos_IsVR())
+		{
+			const Stuff::Vector3D origin = getCameraOrigin();
+			pos.x = -origin.x;
+			pos.y = origin.z;
+			pos.z = origin.y;
+		}
 		
    		theSky->setObjectParameters(pos,0.0f,false,0,0);
    		theSky->setMoverParameters(0.0f);

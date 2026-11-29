@@ -23,8 +23,10 @@
 #include "utils/string_utils.h"
 #include "utils/timing.h"
 #include "gos_render.h"
+#include "gos_ar.h"
 #include "gos_xr.h"
 #include "utils/vr_eye.h"
+#include "utils/screen_fit.h"
 
 graphics::RenderWindowHandle g_win_h;
 
@@ -1352,6 +1354,7 @@ class gosRenderer {
             curTextBottom_ = Bottom;
         }
 
+        DWORD getClearColorValue() const { return clearColorValue_; }
         int getTextRegionWidth() { return curTextRight_ - curTextLeft_; }
         int getTextRegionHeight() { return curTextBottom_ - curTextTop_; }
 
@@ -1940,9 +1943,24 @@ void gosRenderer::handleEvents()
                 0, 0, 1.0f, 0.0f,
                 0, 0, 0.0f, 1.0f);
 
-        if(graphics::resize_window(win_h_, width_, height_))
+        // VR headset: the window only feeds the interface panel, and Android keeps
+        // its surface at the headset's size whatever SDL is asked. Asking for the
+        // game's size only made SDL report it, so the interface was drawn into an
+        // 800x600 corner, blurred over the panel, until Android made a new surface
+        // (headset off and on). Keep the surface's size: the projection above still
+        // maps the game's screen onto all of it, and the panel keeps the game's
+        // shape (gos_xr quadHeight).
+        // Android without VR (phones and tablets) is the same: the surface is the
+        // whole screen, so the game's screen is scaled onto all of it.
+#ifdef __ANDROID__
+        const bool keepSurface = true;
+#else
+        const bool keepSurface = gos_VRHeadset();
+#endif
+        if(keepSurface || graphics::resize_window(win_h_, width_, height_))
 		{
-            graphics::set_window_fullscreen(win_h_, reqGotoFullscreen);
+            if(!keepSurface)
+                graphics::set_window_fullscreen(win_h_, reqGotoFullscreen);
 
             Environment.screenWidth = width_;
             Environment.screenHeight = height_;
@@ -2502,6 +2520,13 @@ HGOSWINDOW gos_CreateWindow(int w, int h, int bpp, int display) {
     if(!g_win_h)
         return nullptr;
 
+#if defined(__ANDROID__) && !defined(MC2_OPENXR)
+    // a phone or tablet: the whole screen, with the status and navigation
+    // bars hidden (SDL's immersive mode). The game's own fullscreen setting
+    // is never applied here, as the window keeps Android's surface.
+    graphics::set_window_fullscreen(g_win_h, true);
+#endif
+
     Environment.displayIndex = display;
     graphics::get_window_size(g_win_h, &Environment.screenWidth, &Environment.screenHeight);
 
@@ -2607,8 +2632,16 @@ static bool buildShaderHeader(const char* glsl_version)
         snprintf(buf, sizeof(buf), "#version %d\n", ver);
         g_shader_header = buf;
         g_shader_header += "#extension GL_ARB_shading_language_420pack : require\n";
+    } else if(ver >= 330) {
+        // macOS (GL 4.1, no 420pack): no layout(binding=); the shaders drop
+        // it under this define and the engine binds the uniform blocks by
+        // name (gos_SetRenderMaterialUniformBlockBindingPoint)
+        char buf[64];
+        snprintf(buf, sizeof(buf), "#version %d\n", ver);
+        g_shader_header = buf;
+        g_shader_header += "#define MC2_NO_LAYOUT_BINDING 1\n";
     } else {
-        SPEW(("GRAPHICS", "Need GLSL 4.20 or GL_ARB_shading_language_420pack, current: %s\n", glsl_version));
+        SPEW(("GRAPHICS", "Need GLSL 3.30 or later, current: %s\n", glsl_version));
         return false;
     }
 #endif
@@ -2644,11 +2677,14 @@ bool gos_CreateRenderer(HGOSWINDOW win, int w, int h) {
     // does not report it against unrelated code.
     while(glGetError() != GL_NO_ERROR) {}
 
-	glEnable(GL_DEBUG_OUTPUT);
-	glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
-	//glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 76, 1, "My debug group");
-	glDebugMessageControlARB(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, NULL, GL_TRUE);
-	glDebugMessageCallbackARB((GLDEBUGPROC)&OpenGLDebugLog, NULL);
+	// macOS (GL 4.1) has no debug output: these entry points are NULL there
+	if(GLEW_ARB_debug_output) {
+		glEnable(GL_DEBUG_OUTPUT);
+		glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+		//glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 76, 1, "My debug group");
+		glDebugMessageControlARB(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, NULL, GL_TRUE);
+		glDebugMessageCallbackARB((GLDEBUGPROC)&OpenGLDebugLog, NULL);
+	}
 
     SPEW(("GRAPHICS", "Status: Using GLEW %s\n", glewGetString(GLEW_VERSION)));
     //if ((!GLEW_ARB_vertex_program || !GLEW_ARB_fragment_program))
@@ -3066,24 +3102,39 @@ vec4 __stdcall gos_GetRenderViewport() {
 void __stdcall gos_SetStereoEye(int eye)
 {
     g_gos_renderer->drawMerged();
-    // VR: the eye's own image (its size, its viewport)
-    if(gos_xr::bindEye(eye)) {
+    // VR: behind the world, the background gos_SetupViewport was given (in a
+    // mission, the fog colour the world fades to)
+    const vec3 background = uint32_to_vec4(g_gos_renderer->getClearColorValue()).zyx();
+    gos_xr::setEyeClearColor(background.x, background.y, background.z);
+    // VR: the eye's own image (its size, its viewport); a phone's tabletop:
+    // the window, behind the camera image
+    const bool xrEye = gos_xr::bindEye(eye);
+    if(xrEye || gos_ar::bindEye(eye)) {
         int width, height;
         float scale_x, scale_y;
-        gos_xr::eyeImageSize(eye, width, height);
+        if(xrEye)
+            gos_xr::eyeImageSize(eye, width, height);
+        else
+            gos_ar::eyeImageSize(eye, width, height);
         vr_eye::overlayTextScale(Environment.screenWidth, Environment.screenHeight, width, height, scale_x, scale_y);
         g_gos_renderer->setEyeTextScale(scale_x, scale_y);
         return;
     }
     g_gos_renderer->setEyeTextScale(0.0f, 0.0f);
     int vp[4];
-    stereo::eyeViewport(eye, Environment.drawableWidth, Environment.drawableHeight, vp);
+    // the game camera again: the window's viewport (on a phone, the game's
+    // shape fitted into it)
+    if(eye < 0)
+        gos_GetWindowViewport(vp);
+    else
+        stereo::eyeViewport(eye, Environment.drawableWidth, Environment.drawableHeight, vp);
     glViewport(vp[0], vp[1], vp[2], vp[3]);
 }
 
 int __stdcall gos_GetVREyeViews(gosVREyeView views[2])
 {
-    return gos_xr::eyeViews(views);
+    const int eyes = gos_xr::eyeViews(views);
+    return eyes ? eyes : gos_ar::eyeViews(views);
 }
 
 bool __stdcall gos_IsVR()
@@ -3092,7 +3143,48 @@ bool __stdcall gos_IsVR()
     // distance-only culling, the whole terrain window), to compare them with
     // the flat paths on a desktop; not for playing
     static const bool forced = getenv("MC2_VR_PATHS") && getenv("MC2_VR_PATHS")[0] == '1';
-    return forced || gos_xr::active();
+    // a phone's tabletop takes them too: the camera goes anywhere
+    return forced || gos_xr::active() || gos_ar::active();
+}
+
+// Phones and tablets (MOBILE.md, aspect ratio): the window is the whole
+// screen, whatever its shape. A mission runs at the screen's shape
+// (gos_PhoneResolution) and fills it; the menus' 4:3 screens are fitted into
+// it with black bars (gos_GetWindowViewport), not stretched.
+#if defined(__ANDROID__) && !defined(MC2_OPENXR)
+static const bool kFitScreenShape = true;
+#else
+static const bool kFitScreenShape = false;
+#endif
+
+bool __stdcall gos_PhoneResolution(int* width, int* height)
+{
+    if(!kFitScreenShape || Environment.drawableWidth <= 0 || Environment.drawableHeight <= 0)
+        return false;
+    // the display's size while the window covers it: when this is first
+    // asked the window may not have grown to the whole screen yet (the status
+    // bar still shown), and a Pixel 9 got 1812x768 instead of 1724x768. In
+    // split screen, the window's own (screenShape).
+    int displayWidth = 0, displayHeight = 0;
+    graphics::get_display_size(Environment.displayIndex, &displayWidth, &displayHeight);
+    int screenWidth = 0, screenHeight = 0;
+    screen_fit::screenShape(Environment.drawableWidth, Environment.drawableHeight,
+            displayWidth, displayHeight, screenWidth, screenHeight);
+    screen_fit::phoneResolution(screenWidth, screenHeight, *width, *height);
+    return true;
+}
+
+void __stdcall gos_GetWindowViewport(int vp[4])
+{
+    if(kFitScreenShape) {
+        screen_fit::fitViewport(Environment.drawableWidth, Environment.drawableHeight,
+                Environment.screenWidth, Environment.screenHeight, vp);
+        return;
+    }
+    vp[0] = 0;
+    vp[1] = 0;
+    vp[2] = Environment.drawableWidth;
+    vp[3] = Environment.drawableHeight;
 }
 
 bool __stdcall gos_VRHeadset()
@@ -3103,6 +3195,14 @@ bool __stdcall gos_VRHeadset()
 bool __stdcall gos_VRHudDue()
 {
     return gos_xr::hudDue();
+}
+
+bool __stdcall gos_PathsOnWorker()
+{
+    static const char* forced = getenv("MC2_PATH_WORKER");
+    if(forced)
+        return forced[0] == '1';
+    return gos_xr::logicStep() > 0.0;
 }
 
 bool __stdcall gos_VRHudResting()
@@ -3133,10 +3233,12 @@ float __stdcall gos_GetVRFieldOfView()
     static float leftFov[4], rightFov[4];
     if(!haveEyes) {
         gosVREyeView views[2];
-        if(gos_GetVREyeViews(views) != 2)
+        const int eyes = gos_GetVREyeViews(views);
+        if(eyes < 1)
             return 100.0f;      // MC2_VR_PATHS=1 has no eyes to ask
+        // a phone has one eye: it is both
         memcpy(leftFov, views[0].fov, sizeof(leftFov));
-        memcpy(rightFov, views[1].fov, sizeof(rightFov));
+        memcpy(rightFov, views[eyes > 1 ? 1 : 0].fov, sizeof(rightFov));
         haveEyes = true;
     }
     // the window can change size during a mission
@@ -3158,7 +3260,8 @@ float __stdcall gos_GetVRFieldOfView()
 bool __stdcall gos_GetVRHead(float orientation[4])
 {
     static const bool follows = !(getenv("MC2_XR_FOLLOW") && getenv("MC2_XR_FOLLOW")[0] == '0');
-    if(!follows || !gos_IsVR())
+    // the tabletop: the head walks round the battle, the game camera stays
+    if(!follows || !gos_IsVR() || gos_GetVRTabletop())
         return false;
 
     // kept when there are no eyes (the system menu) and through a click or a
@@ -3185,22 +3288,29 @@ bool __stdcall gos_GetVRHead(float orientation[4])
 bool __stdcall gos_GetVRKeepGamePitch()
 {
     static const bool keep = getenv("MC2_VR_GAME_PITCH") && getenv("MC2_VR_GAME_PITCH")[0] == '1';
-    return keep;
+    // the tabletop is level with the real one
+    return keep && !gos_GetVRTabletop();
 }
 
 bool __stdcall gos_VRPointerActive()
 {
-    return gos_xr::pointerActive();
+    return gos_xr::pointerActive() || gos_ar::active();
 }
 
 bool __stdcall gos_GetVRPointerRay(float position[3], float orientation[4])
 {
-    return gos_xr::pointerRay(position, orientation);
+    return gos_xr::pointerRay(position, orientation) || gos_ar::pointerRay(position, orientation);
 }
 
 void __stdcall gos_SetVRWorldPointer(bool valid, float x, float y, float metres)
 {
     gos_xr::setWorldPointer(valid, x, y, metres);
+    gos_ar::setWorldPointer(valid, x, y);
+}
+
+bool __stdcall gos_GetVRTouchPoint(float* x, float* y)
+{
+    return x && y && gos_ar::touchPoint(*x, *y);
 }
 
 void __stdcall gos_VRMissionTakesOrders()
@@ -3216,8 +3326,33 @@ bool __stdcall gos_VRPickLog()
 
 float __stdcall gos_GetVRWorldScale()
 {
+    if(gos_xr::tabletop())
+        return gos_xr::tableScale();
+    if(gos_ar::active())
+        return gos_ar::tableScale();
     static const float scale = getenv("MC2_VR_SCALE") ? (float)atof(getenv("MC2_VR_SCALE")) : 1.0f;
     return scale > 0.0f ? scale : 1.0f;
+}
+
+bool __stdcall gos_GetVRTabletop()
+{
+    return gos_xr::tabletop() || gos_ar::active();
+}
+
+bool __stdcall gos_VRTabletopAvailable()
+{
+    return gos_xr::tabletopAvailable();
+}
+
+void __stdcall gos_SetVRTabletop(bool on)
+{
+    gos_xr::setTabletop(on);
+}
+
+bool __stdcall gos_VRTabletopByDefault()
+{
+    const char* table = getenv("MC2_XR_TABLE");
+    return table && table[0] == '1';
 }
 
 const mat4& __stdcall gos_GetProjection() {

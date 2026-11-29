@@ -743,12 +743,23 @@ typedef struct _MoverData : public GameObjectData
 
 } MoverData;
 
+// after a save packet is read into a MoverData (mover.cpp)
+void restoreLoadedVtables (MoverData* data);
+
 
 typedef enum {
 	MOVETYPE_GROUND,
 	MOVETYPE_AIR,
 	NUM_MOVETYPES
 } MoveType;
+
+// A type's MoveType as read from its data. wolfman-MC2X documents
+// "2 = drone" for its small flying units (Drone, JamFly, Kamikaze); they
+// fly as air units here. Any other value is left for setMoveType to reject.
+#define	MOVETYPE_MC2X_DRONE		2
+inline long moveTypeFromData (long moveType) {
+	return (moveType == MOVETYPE_MC2X_DRONE) ? (long)MOVETYPE_AIR : moveType;
+}
 
 class LogisticsPilot;
 
@@ -941,7 +952,9 @@ class Mover : public GameObject {
 		static long			numOptimalIncrements;
 		static short		rangedCellsIndices[MAX_ATTACK_CELLRANGE][2];
 		static char			rangedCells[RANGED_CELLS_DIM][2];
-		static long			IndirectFireWeapons[20];
+		// wolfman-MC2X lists 30 (stock 20); -1 ends the list
+		static const long	MAX_INDIRECT_FIRE_WEAPONS = 32;
+		static long			IndirectFireWeapons[MAX_INDIRECT_FIRE_WEAPONS];
 		static long			AreaEffectWeapons[20];
 		static unsigned long holdFireIconHandle;
 		
@@ -949,6 +962,7 @@ class Mover : public GameObject {
 
 
 		bool				pathLocks;						//For movers which can be stepped on.  They do NOT lock!
+		bool				pathLocksReleased;				//releasePathLocks has run
 		bool				isOnGui;						//For movers which start out on player team but not on gui.  Like raven in 0103
 
 		int32_t             conStat;						//Contact status stored for this frame, for this machine
@@ -999,7 +1013,7 @@ class Mover : public GameObject {
 		}
 
 		virtual void setName (char* s) {
-			strncpy(name, s, MAXLEN_MOVER_NAME);
+			snprintf(name, sizeof(name), "%s", s);
 		}
 
 		virtual void setControl (ControlType ctrlType) {
@@ -1066,6 +1080,13 @@ class Mover : public GameObject {
 		virtual bool hasWeaponNode (void);
 
 		Stuff::Vector3D getLOSPosition (void);
+		// calcMoveGoal's "from here?", and getLOSPosition's height while jumping
+		Stuff::Vector3D		losProbePosition;
+		bool				losProbing = false;
+		float				losJumpLowestNode = 0.0f;
+		virtual Stuff::Vector3D getLOSBasePosition (void) {
+			return(losProbing ? losProbePosition : position);
+		}
 
 		virtual void rotate (float angle);
 
@@ -1170,6 +1191,8 @@ class Mover : public GameObject {
 		virtual bool getAdjacentCellPathLocked (long level, long cellRow, long cellCol, long dir);
 
 		virtual void updatePathLock (bool set);
+
+		void releasePathLocks (void);
 
 		virtual bool getPathRangeLock (long range, bool* reachedEnd = NULL);
 

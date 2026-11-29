@@ -113,28 +113,42 @@ void __stdcall gos_CloseResourceDLL(HSTRRES handle)
 }
 
 // Strings the game's own table lacks or only has a placeholder for, from a
-// Windows resource DLL named mc2res.dll in the game folder (MechCommander
-// Omnitech keeps the names and descriptions of its new units there). Read on
-// the first miss; real text in the game's table always wins, so stock text is
-// never replaced.
-static const char* getExtraString(DWORD id)
+// Windows resource DLL in the game folder: mc2res.dll (MechCommander Omnitech
+// keeps the names and descriptions of its new units there) or, failing that,
+// mc2xres.dll (wolfman-MC2X's name for it). Read on the first lookup. Real
+// text in the game's table wins over mc2res.dll, so stock text is never
+// replaced; mc2xres.dll is MC2X's whole table, which gives some stock ids
+// other text (a mech's name where stock has a weapon's description), so its
+// text wins (*replacesTable). chooseResourceString applies the rule.
+static const char* getExtraString(DWORD id, bool* replacesTable)
 {
     static std::map<uint32_t, std::string>* extra = NULL;
+    static bool mc2xTable = false;
     if (!extra) {
         extra = new std::map<uint32_t, std::string>();
-        FILE* f = fopen("mc2res.dll", "rb");
-        if (f) {
+        static const char* const names[] = { "mc2res.dll", "mc2xres.dll" };
+        for (const char* name : names) {
+            FILE* f = fopen(name, "rb");
+            if (!f)
+                continue;
             std::vector<uint8_t> dll;
             uint8_t buf[65536];
             size_t n;
             while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
                 dll.insert(dll.end(), buf, buf + n);
             fclose(f);
-            if (readPeStringTable(dll.data(), dll.size(), *extra))
-                fprintf(stderr, "gos_res: %u strings from mc2res.dll for ids the game's table lacks\n",
-                        (unsigned)extra->size());
+            // one that is not a string table: try the next name
+            if (!readPeStringTable(dll.data(), dll.size(), *extra)) {
+                extra->clear();
+                continue;
+            }
+            mc2xTable = (strcmp(name, "mc2xres.dll") == 0);
+            fprintf(stderr, "gos_res: %u strings from %s %s\n", (unsigned)extra->size(), name,
+                    mc2xTable ? "over the game's table" : "for ids the game's table lacks");
+            break;
         }
     }
+    *replacesTable = mc2xTable;
     std::map<uint32_t, std::string>::const_iterator it = extra->find(id);
     return it == extra->end() ? NULL : it->second.c_str();
 }
@@ -147,13 +161,16 @@ const char* __stdcall gos_GetResourceString(HSTRRES handle, DWORD id)
     // (LoadString finds nothing for it). The table only has a placeholder there.
     if(id == 0)
         return "";
+    // text the data named a type by, registered at load (addRuntimeString)
+    if(id >= kRuntimeStringBase) {
+        if(const char* runtime = findRuntimeString(id))
+            return runtime;
+    }
     gos_StringRes* pstrres = (gos_StringRes*)(handle);
     const char* str = pstrres->getStringByIdFptr(id);
-    if(NULL == str || isPlaceholderString(str)) {
-        const char* extra = getExtraString(id);
-        if(extra && (NULL == str || !isPlaceholderString(extra)))
-            str = extra;
-    }
+    bool replacesTable = false;
+    const char* extra = getExtraString(id, &replacesTable);
+    str = chooseResourceString(str, extra, replacesTable);	// pe_strings.h
 
     if(NULL == str) {
         fprintf(stderr, "Requested string id: %u not found, return dummy string\n", id);

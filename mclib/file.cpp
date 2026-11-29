@@ -56,6 +56,7 @@
 //#endif
 
 #include "platform_str.h"
+#include<utils/str_bounded.h>
 
 //-----------------
 // Static Variables
@@ -212,9 +213,22 @@ bool File::eof (void)
 }
 
 //---------------------------------------------------------------------------
+// A failed open keeps its name (close() frees it); a second open on the
+// same object, such as a retry under another name, would leak it.
+void File::releaseStaleName (void)
+{
+	if ((parent == NULL) && (fileName != NULL) && !isOpen())
+	{
+		systemHeap->Free(fileName);
+		fileName = NULL;
+	}
+}
+
+//---------------------------------------------------------------------------
 long File::open (const char* fName, FileMode _mode, long numChild, bool doNotLower)
 {
 	gosASSERT( !isOpen() );
+	releaseStaleName();
 	//-------------------------------------------------------------
 	long fNameLength = strlen(fName);
 	
@@ -275,8 +289,8 @@ long File::open (const char* fName, FileMode _mode, long numChild, bool doNotLow
 				//Not in main installed directory and not in fastfile.  Look on CD.
 
 				char actualPath[2048];
-				strcpy(actualPath,CDInstallPath);
-				strcat(actualPath,fileName);
+				copyBounded(actualPath,CDInstallPath);
+				appendBounded(actualPath,fileName);
 				handle = _open(actualPath,_O_RDONLY);
 				if (handle == INVALID_HANDLE_VALUE)
 				{
@@ -306,7 +320,7 @@ long File::open (const char* fName, FileMode _mode, long numChild, bool doNotLow
 						EnterWindowMode();
 		
 						char data[2048];
-						sprintf(data,FileMissingString,fileName,CDMissingString);
+						snprintf(data,sizeof(data),FileMissingString,fileName,CDMissingString);
 						DWORD result1 = MessageBox(NULL,data,MissingTitleString,MB_OKCANCEL | MB_ICONWARNING);
 						if (result1 == IDCANCEL)
 						{
@@ -585,6 +599,7 @@ long File::create (const char* fName)
 long File::createWithCase(const char* fName )
 {
 	gosASSERT( !isOpen() );
+	releaseStaleName();
 	//-------------------------------------------------------------
 	long fNameLength = strlen(fName);
 	
@@ -886,9 +901,7 @@ unsigned char File::readByte (void)
 
 	if (inRAM && fileImage)
 	{
-		char *readAddress = (char*)fileImage+logicalPosition;
-		memcpy((char *)&value,readAddress,sizeof(value));
-		logicalPosition += sizeof(value);
+		read((MemoryPtr)&value,sizeof(value));	// bounded by the image; zero past it
 	}
 	else if (fastFile)
 	{
@@ -922,9 +935,7 @@ short File::readWord (void)
 
 	if (inRAM && fileImage)
 	{
-		char *readAddress = (char*)fileImage+logicalPosition;
-		memcpy((char *)(&value),readAddress,sizeof(value));
-		logicalPosition += sizeof(value);
+		read((MemoryPtr)&value,sizeof(value));	// bounded by the image; zero past it
 	}
 	else if (fastFile)
 	{
@@ -964,9 +975,7 @@ int File::readInt(void)
 
 	if (inRAM && fileImage)	
 	{
-		char *readAddress = (char*)fileImage+logicalPosition;
-		memcpy((char *)(&value),readAddress,sizeof(value));
-		logicalPosition += sizeof(value);
+		read((MemoryPtr)&value,sizeof(value));	// bounded by the image; zero past it
 	}
 	else if (fastFile)
 	{
@@ -1003,9 +1012,7 @@ long File::readLong (void)
 
 	if (inRAM && fileImage)	
 	{
-		char *readAddress = (char*)fileImage+logicalPosition;
-		memcpy((char *)(&value),readAddress,sizeof(value));
-		logicalPosition += sizeof(value);
+		read((MemoryPtr)&value,sizeof(value));	// bounded by the image; zero past it
 	}
 	else if (fastFile)
 	{
@@ -1055,9 +1062,7 @@ float File::readFloat( void )
 
 	if (inRAM && fileImage)	
 	{
-		char *readAddress = (char*)fileImage+logicalPosition;
-		memcpy((char *)(&value),readAddress,sizeof(value));
-		logicalPosition += sizeof(value);
+		read((MemoryPtr)&value,sizeof(value));	// bounded by the image; zero past it
 	}
 	else if (fastFile)
 	{
@@ -1121,10 +1126,19 @@ long File::read (MemoryPtr buffer, long length)
 	
 	if (inRAM && fileImage)
 	{
-		char *readAddress = (char *)fileImage+logicalPosition;
-		memcpy((char *)buffer,readAddress,length);
-		logicalPosition += length;
-		return(length);
+		// stop at the end: a short or broken file (one wolfman-MC2X model is
+		// 25 bytes shorter than its loader reads) must not read past the
+		// image; the rest of the buffer is zeroed, as no data
+		const unsigned long size = getLength();
+		const unsigned long avail = (logicalPosition < size) ? size - logicalPosition : 0;
+		if (length < 0)
+			length = 0;
+		const long count = ((unsigned long)length > avail) ? (long)avail : length;
+		if (count > 0)
+			memcpy((char *)buffer,(char *)fileImage+logicalPosition,count);
+		memset((char *)buffer+count,0,length-count);
+		logicalPosition += count;
+		return(count);
 	}
 	else if (fastFile)
 	{
@@ -1193,7 +1207,8 @@ long File::readLine (MemoryPtr buffer, long maxLength)
 			if ( logicalPosition > fileSize() )
 				return READ_PAST_EOF_ERR;
 
-			if( readAddress[i]=='\n' )
+			// skip the LF of a CRLF, if the file goes on that far
+			if( logicalPosition < fileSize() && readAddress[i]=='\n' )
 				logicalPosition+=1;
 		}
 		else
@@ -1272,17 +1287,26 @@ long File::readLine (MemoryPtr buffer, long maxLength)
 long File::readLineEx (MemoryPtr buffer, long maxLength)
 {
 	long i = 0;
-	
+
+	// Callers pass their whole buffer (the ABL scanner's sourceBuffer): keep
+	// two bytes for the newline it includes and the terminator.
+	if (maxLength <= 1)
+		return 0;
+	maxLength -= 2;
+
 	if (inRAM && fileImage)
 	{
 		if (isOpen())
 		{
 			unsigned char *readAddress = (unsigned char *)fileImage+logicalPosition;
 
-			while( i<maxLength && readAddress[i]!='\n' )
+			// Stop at the end of the image too: a last line with no newline
+			// read on past it.
+			while( i<maxLength && (i+logicalPosition) < fileSize() && readAddress[i]!='\n' )
 				i++;
 
-			i++;									//Include Newline
+			if ((i+logicalPosition) < fileSize())
+				i++;									//Include Newline
 			memcpy( buffer, readAddress, i );
 
 			buffer[i++]=0;

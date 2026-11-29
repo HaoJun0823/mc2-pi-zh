@@ -67,6 +67,18 @@ if(MC2_SANITIZE)
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=${MC2_SANITIZE}")
     message("Sanitizers: ${MC2_SANITIZE}")
 endif()
+# MC2_FUZZ: build the libFuzzer targets in tests/unit/fuzz (mc2_fuzz_fit,
+# mc2_fuzz_csv, mc2_fuzz_tga, mc2_fuzz_abl). Clang only; everything is
+# compiled with coverage for the fuzzer, so use a build directory of its own,
+# with MC2_SANITIZE=address,undefined (tests/unit/fuzz/README.md).
+option(MC2_FUZZ "Build the libFuzzer targets (Clang)" OFF)
+if(MC2_FUZZ)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "MC2_FUZZ needs Clang (libFuzzer)")
+    endif()
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=fuzzer-no-link")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=fuzzer-no-link")
+endif()
 # MC2_FRAME_POINTERS: keep frame pointers so "perf record -g" (scripts/bench.sh
 # --perf) can walk call stacks; -O2 drops them. Costs a few percent, so it is
 # off for normal builds and benchmark numbers come from a build without it.
@@ -149,6 +161,23 @@ if(MC2_OPENXR)
     message("Presenting through OpenXR")
 endif()
 
+# MC2_ARCORE: the tabletop on a phone through ARCore (AR-TABLETOP.md). The
+# phone build (scripts/android, MC2_ANDROID_FLAVOUR=phone) passes ARCORE_DIR,
+# the AAR as fetch_deps.sh unpacks it, with the C header in include/
+option(MC2_ARCORE "The phone's tabletop through ARCore (Android phones)" OFF)
+if(MC2_ARCORE)
+    if(NOT ANDROID OR NOT MC2_GLES OR MC2_OPENXR OR NOT ARCORE_DIR)
+        message(FATAL_ERROR "MC2_ARCORE is for the Android phone build (GLES, no OpenXR) and needs ARCORE_DIR (scripts/android/build.sh sets both)")
+    endif()
+    add_library(arcore_sdk_c SHARED IMPORTED)
+    set_target_properties(arcore_sdk_c PROPERTIES
+        IMPORTED_LOCATION "${ARCORE_DIR}/jni/arm64-v8a/libarcore_sdk_c.so")
+    set(ARCORE_INCLUDE_DIR "${ARCORE_DIR}/include")
+    add_definitions(-DMC2_ARCORE)
+    list(APPEND MC2_GL_LIBS arcore_sdk_c)
+    message("The phone's tabletop through ARCore")
+endif()
+
 message("Found SDL2 package ${SDL2_LIBRARIES}" )
 message("SDL2 prefix: ${SDL2_PREFIX}")
 message("OPENGL library found in ${OPENGL}")
@@ -176,6 +205,21 @@ option(MC2_NET "Build the network transport (downloads GameNetworkingSockets)" O
 if(MC2_NET)
     include(mc2_gns)
     add_definitions(-DMC2_NET)
+endif()
+
+# macOS, Apple Silicon first (planning/future-features/MACOS.md)
+if(APPLE)
+    if(MC2_GLES)
+        message(FATAL_ERROR "MC2_GLES is not wired for macOS: use desktop GL (GL 4.1 core)")
+    endif()
+    # macOS has no <malloc.h>, which legacy files include for alloca(): a
+    # stand-in, so those files stay untouched
+    include_directories(BEFORE SYSTEM "${CMAKE_CURRENT_SOURCE_DIR}/GameOS/compat/macos")
+    # Apple marks OpenGL deprecated, which would warn on every GL call
+    add_definitions(-DGL_SILENCE_DEPRECATION)
+    # and sprintf, used throughout the legacy code
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wno-deprecated-declarations")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated-declarations")
 endif()
 
 add_subdirectory("./mclib/" "./out/mclib")
@@ -221,7 +265,9 @@ set(SOURCES
     "code/netwire.cpp"
     "code/netsession.cpp"
     "code/netlan.cpp"
+    "code/netlobby.cpp"
     "code/netrules.cpp"
+    "code/netforce.cpp"
     "code/benchdirector.cpp"
     "code/ondisksizes.cpp"
     "code/uismokewalk.cpp"
@@ -240,6 +286,17 @@ set(SOURCES
     "code/keyboardref.cpp"
     "code/mechicon.cpp"
     "code/iconsheet.cpp"
+    "code/typename.cpp"
+    "code/missaim.cpp"
+    "code/mechtypefit.cpp"
+    "code/campaignglobals.cpp"
+    "code/forcegroupcycle.cpp"
+    "code/campaignstart.cpp"
+    "code/briefingpanes.cpp"
+    "code/msglines.cpp"
+    "code/formation.cpp"
+    "code/mc2xsupport.cpp"
+    "code/mc2xunits.cpp"
     "code/missiongui.cpp"
     "code/mpconnectiontype.cpp"
     "code/mpgamebrowser.cpp"
@@ -320,9 +377,9 @@ endif()
 # "#pragma warning" lines; the unit tests see it as a SYSTEM header, the game
 # target cannot, so only that warning is relaxed here.
 if(MC2_STRICT_WARNINGS)
-    set_source_files_properties(code/benchscenario.cpp
+    set_source_files_properties(code/benchscenario.cpp code/typename.cpp code/campaignglobals.cpp code/campaignstart.cpp
         PROPERTIES COMPILE_OPTIONS "${MC2_STRICT_WARNINGS};-Wno-unknown-pragmas")
-    set_source_files_properties(code/uismokewalk.cpp code/netwire.cpp code/netsession.cpp code/netlan.cpp code/netrules.cpp code/iconsheet.cpp code/merccontract.cpp
+    set_source_files_properties(code/uismokewalk.cpp code/netwire.cpp code/netsession.cpp code/netlan.cpp code/netlobby.cpp code/netrules.cpp code/netforce.cpp code/iconsheet.cpp code/forcegroupcycle.cpp code/briefingpanes.cpp code/msglines.cpp code/formation.cpp code/mc2xsupport.cpp code/missaim.cpp code/merccontract.cpp
         PROPERTIES COMPILE_OPTIONS "${MC2_STRICT_WARNINGS}")
     # uismokedriver.cpp is game glue (like benchdirector.cpp) but new code, as is
     # ondisksizes.cpp (compile-time size checks over the game's structs):
@@ -333,7 +390,7 @@ if(MC2_STRICT_WARNINGS)
     foreach(_dir GameOS/include GameOS/gameos mclib gui code netlib thirdparty)
         list(APPEND _mc2_legacy_isystem "-isystem" "${CMAKE_CURRENT_SOURCE_DIR}/${_dir}")
     endforeach()
-    set_source_files_properties(code/uismokedriver.cpp code/ondisksizes.cpp code/mercmode.cpp
+    set_source_files_properties(code/uismokedriver.cpp code/ondisksizes.cpp code/mechtypefit.cpp code/mc2xunits.cpp code/mercmode.cpp
         PROPERTIES COMPILE_OPTIONS
         "${MC2_STRICT_WARNINGS};-Wno-unknown-pragmas;${_mc2_legacy_isystem}")
 endif()
@@ -351,6 +408,11 @@ if(MC2_NET)
 endif()
 
 add_subdirectory("./res" "./out/res")
+if(APPLE)
+    # the game dlopen()s "./libmc2res_64.so" (code/mechcmd2.cpp); keep that
+    # name rather than macOS's .dylib
+    set_target_properties(mc2res_64 PROPERTIES SUFFIX ".so")
+endif()
 # Android builds the game only; the data is built on a PC and pushed
 if(NOT ANDROID)
     add_subdirectory("./data_tools" "./out/data_tools")

@@ -110,6 +110,9 @@
 
 #include"bldng.h"
 #include"logisticsdata.h"
+#include"mc2xsupport.h"
+#include"msglines.h"
+#include<string>
 #include<vector>
 
 MoverGroupPtr			CurGroup = NULL;
@@ -1266,6 +1269,8 @@ void execSortWeapons (void) {
 	int* weaponList = ABLi_popIntegerPtr();
 	long listSize = ABLi_popInteger();
 	long sortType = ABLi_popInteger();
+	// registered with a result: leave one (it pushed none and unbalanced the stack)
+	ABLi_pushInteger(0);
 
 	long valueList[50];
 	if (CurObject && CurObject->isMover())
@@ -1328,28 +1333,32 @@ void execGetUnitMates (void) {
 
 	long objectId = ABLi_popInteger();
 	int* mateList = ABLi_popIntegerPtr();
+	// the script's list may be shorter than the unit (Carver V Redux mission
+	// 14 passes an integer[1]): fill what it holds, and say so
+	const long listSize = ABLi_lastPointerSize();
 
-	long numObjs = 0;
+	long numObjects = 0;
 	if ((objectId >= MIN_UNIT_PART_ID) && (objectId <= MAX_UNIT_PART_ID)) {
 		//--------------------------------------------
 		// We have a group.  Act accordingly.
-		long numObjects = getMovers(objectId, moverList);
-		for (long i = 0; i < numObjects; i++)
-			mateList[i] = moverList[i]->getPartId();
-		numObjs = numObjects;
+		numObjects = getMovers(objectId, moverList);
 		}
 	else {
 		GameObjectPtr object = getObject(objectId);
 		if (object && object->isMover()) {
 			MoverGroupPtr group = ((MoverPtr)object)->getGroup();
-			if (group) {
-				long numObjects = group->getMovers(moverList);
-				for (long i = 0; i < numObjects; i++)
-					mateList[i] = moverList[i]->getPartId();
-				numObjs = numObjects;
-			}
+			if (group)
+				numObjects = group->getMovers(moverList);
 		}
 	}
+	long numObjs = numObjects;
+	const long listMax = (listSize > 0) ? listSize / (long)sizeof(int) : numObjects;	// size unknown: as before
+	if (numObjs > listMax) {
+		fprintf(stderr, "getunitmates: unit %ld has %ld movers, the script's list holds %ld\n", objectId, numObjects, listMax);
+		numObjs = listMax;
+	}
+	for (long i = 0; i < numObjs; i++)
+		mateList[i] = moverList[i]->getPartId();
 	ABLi_pushInteger(numObjs);		
 }
 
@@ -2650,6 +2659,8 @@ void execStopMusic(void) {
 	//
 	//		Returns: None
 
+	// registered with a result: leave one (it pushed none and unbalanced the stack)
+	ABLi_pushInteger(0);
 	if (soundSystem)
 		soundSystem->stopABLMusic();
 }
@@ -2709,6 +2720,8 @@ void execSetRadio (void) {
 
 	long warriorIndex = ABLi_popInteger();
 	bool radioSetting = ABLi_popBoolean();
+	// registered with a result: leave one (it pushed none and unbalanced the stack)
+	ABLi_pushInteger(0);
 
 	MechWarriorPtr pilot = getWarrior(warriorIndex);
 
@@ -3392,6 +3405,8 @@ void execSetObjectDamage (void) {
 
 	long objectNum = ABLi_popInteger();
 	long dmgPercentage = ABLi_popInteger();
+	// registered with a result: leave one (it pushed none and unbalanced the stack)
+	ABLi_pushInteger(0);
 	if (dmgPercentage > 100)
 		dmgPercentage = 100;
 
@@ -3604,7 +3619,9 @@ void execSetSalvage (void) {
 	ABLi_popInteger();
 	//long component = 
 	ABLi_popInteger();
-	//long itemCount = ABLi_peekInteger();
+	// the result is poked into the last argument's slot: peek it (the call
+	// had been commented out with the unused variable)
+	ABLi_peekInteger();
 
 	ABLi_pokeInteger(0);
 #ifdef USE_SALVAGE
@@ -3649,7 +3666,9 @@ void execSetSalvageStatus (void){
 
 	//long objectId = 
 	ABLi_popInteger();
-	//bool on = ABLi_peekBoolean();
+	// the result is poked into the last argument's slot: peek it (the call
+	// had been commented out with the unused variable)
+	ABLi_peekBoolean();
 
 	ABLi_pokeBoolean(false);
 #ifdef USE_SALVAGE
@@ -4197,7 +4216,9 @@ void execAddPrisoner (void) {
 
 	//long prisonId = 
 	ABLi_popInteger();
-	//long prisonerId = ABLi_peekInteger();
+	// the result is poked into the last argument's slot: peek it (the call
+	// had been commented out with the unused variable)
+	ABLi_peekInteger();
 
 	//GameObjectPtr prison = getObject(prisonId);
 	ABLi_pokeInteger(-1);
@@ -6164,7 +6185,7 @@ void execMCPrint (void) {
 			DEBUGWINS_print(s, 0);
 			break;
 		case ABL_STACKITEM_CHAR_PTR:
-			sprintf(s, "char*=%s", (char*)value.data.characterPtr);
+			snprintf(s,sizeof(s), "char*=%s", (char*)value.data.characterPtr);
 			DEBUGWINS_print(s, 0);
 			break;
 		case ABL_STACKITEM_INTEGER_PTR:
@@ -6254,7 +6275,7 @@ void execGetWeapons (void) {
 				#ifdef BUGLOG
 				if ((numWpns != mover->numFunctionalWeapons) && BugLog) {
 					char s[50];
-					sprintf(s, "[%.2f] ablmc2.execGetWeapons: numWpns != numFunctionalWeapons (%05d)%s", scenarioTime, mover->getPartId(), mover->getName());
+					snprintf(s,sizeof(s), "[%.2f] ablmc2.execGetWeapons: numWpns != numFunctionalWeapons (%05d)%s", scenarioTime, mover->getPartId(), mover->getName());
 					BugLog->write(s);
 					BugLog->write(" ");
 				}
@@ -6494,7 +6515,7 @@ long ablFileCreateCB (void** file, const char* fName) {
 		Fatal(0, " unable to create ABL file");
 	if (((FilePtr)*file)->create(fName) != NO_ERR) {
 		char s[256];
-		sprintf(s, " ABL.ablFileOpenCB: unable to create file [%s] ", fName);
+		snprintf(s,sizeof(s), " ABL.ablFileOpenCB: unable to create file [%s] ", fName);
 		Fatal(0, s);
 	}
 	return(NO_ERR);
@@ -6660,7 +6681,7 @@ void ablEndlessStateCallback (UserFile* log) {
 	log->write(s);
 	log->write(" ");
 	if (LastCoreAttackTarget) {
-		sprintf(s, "Target = %s (%ld)", LastCoreAttackTarget->getName(), LastCoreAttackTarget->getPartId());
+		snprintf(s,sizeof(s), "Target = %s (%ld)", LastCoreAttackTarget->getName(), LastCoreAttackTarget->getPartId());
 		log->write(s);
 		Stuff::Vector3D pos;
 		pos = LastCoreAttackTarget->getPosition();
@@ -6956,6 +6977,248 @@ void execScanAreaRepair (void) {
 
 //*****************************************************************************
 
+//*****************************************************************************
+// wolfman-MC2X commands its shipped missions call (R70 and REAP3; see
+// planning/future-features/MC2X-COMPAT.md). Written from MC2X's scripting
+// manual (MC2X Advanced Scripting Options.pdf) and the scripts' usage, on
+// stock engine calls; MC2X's source is not public.
+//*****************************************************************************
+
+// Campaign variables 0 to 4 (getcampaignglobalvar / setcampaignglobalvar),
+// saved with the campaign (code/campaignglobals.cpp). The shipped scripts
+// also ask for index 5, which reads 0.
+#include "campaignglobals.h"
+
+void execNewPower (void) {
+
+	//-----------------------------------------------------
+	//	NEW POWER order: powers a unit up or down. Stock takes
+	//		newpower(boolean) for the calling unit; wolfman-MC2X's
+	//		mission scripts also call newpower(part id, boolean)
+	//		for another unit (optional parameters, "?|b").
+	//		PARAMS:	[integer	part id (-1 = self)]
+	//				boolean		up
+	//		RETURN: integer		1 when done (the order's result)
+	//-----------------------------------------------------
+
+	ABLStackItem first;
+	ABLi_popAnything(&first);
+	long partId = -1;
+	bool up = false;
+	if (ABLi_moreParams()) {
+		if (first.type == ABL_STACKITEM_INTEGER)
+			partId = first.data.integer;
+		up = ABLi_popBoolean();
+	}
+	else if (first.type == ABL_STACKITEM_BOOLEAN)
+		up = first.data.boolean;
+	else if (first.type == ABL_STACKITEM_INTEGER)
+		up = (first.data.integer != 0);
+
+	if (ABLi_getSkipOrder()) {
+		ABLi_pushInteger(1);
+		return;
+	}
+
+	MechWarriorPtr warrior = CurWarrior;
+	if (partId != -1) {
+		GameObjectPtr obj = getObject(partId);
+		warrior = obj ? obj->getPilot() : NULL;
+	}
+	long result = 0;
+	if (warrior)
+		result = warrior->corePower(up);
+	ABLi_pushInteger(result);
+}
+
+//-----------------------------------------------------------------------------
+
+void execTeleportToPoint (void) {
+
+	//-----------------------------------------------------
+	//	TELEPORT TO POINT (MC2X): moves a unit to a position at
+	//		once (on the ground there), through the mover's own
+	//		teleport, applied in its next update.
+	//		PARAMS:	integer		part id (-1 = self)
+	//				real[3]		position (x, y, z; z is ignored)
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	long partId = ABLi_popInteger();
+	float* point = ABLi_popRealPtr();
+
+	GameObjectPtr obj = getObject(partId);
+	if (!obj || !obj->isMover() || !point || !land)
+		return;
+	Stuff::Vector3D position;
+	position.x = point[0];
+	position.y = point[1];
+	position.z = 0.0f;
+	// a position off the map would put the mover outside the move maps
+	if (!Terrain::IsValidTerrainPosition(position))
+		return;
+	position.z = land->getTerrainElevation(position);
+	((MoverPtr)obj)->setTeleportPosition(position);
+}
+
+//-----------------------------------------------------------------------------
+
+void execSetPartId (void) {
+
+	//-----------------------------------------------------
+	//	SET PART ID (MC2X): gives a unit a new part id, so scripts
+	//		can name units a dropship brought in (3330, 3331...).
+	//		Movers only, within the mover id range.
+	//		PARAMS:	integer		unit's part id (-1 = self)
+	//				integer		new part id
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	long partId = ABLi_popInteger();
+	long newPartId = ABLi_popInteger();
+
+	GameObjectPtr obj = getObject(partId);
+	if (!obj || !obj->isMover())
+		return;
+	if ((newPartId < MIN_MOVER_PART_ID) || (newPartId > MAX_MOVER_PART_ID))
+		return;
+	// an id another unit has would make every later command on it ambiguous
+	GameObjectPtr holder = ObjectManager->findByPartId(newPartId);
+	if (holder && (holder != obj))
+		return;
+	obj->setPartId(newPartId);
+}
+
+//-----------------------------------------------------------------------------
+
+void execSetUnitForceGroup (void) {
+
+	//-----------------------------------------------------
+	//	SET UNIT FORCE GROUP (MC2X): puts a unit in one of the
+	//		player's selection groups (Ctrl + number).
+	//		PARAMS:	integer		part id (-1 = self)
+	//				integer		group, 1 to 9 (0 also works: key 0)
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	long partId = ABLi_popInteger();
+	long group = ABLi_popInteger();
+
+	GameObjectPtr obj = getObject(partId);
+	if (!obj || !obj->isMover() || (group < 0) || (group > 9))
+		return;
+	((MoverPtr)obj)->addToUnitGroup(group);
+}
+
+//-----------------------------------------------------------------------------
+
+void execGetCampaignGlobalVar (void) {
+
+	//-----------------------------------------------------
+	//	GET CAMPAIGN GLOBAL VAR (MC2X)
+	//		PARAMS:	integer		index, 0 to 4
+	//		RETURN: integer		its value (0 for any other index)
+	//-----------------------------------------------------
+
+	long index = ABLi_popInteger();
+	ABLi_pushInteger(campaignglobals::get(index));
+}
+
+void execSetCampaignGlobalVar (void) {
+
+	//-----------------------------------------------------
+	//	SET CAMPAIGN GLOBAL VAR (MC2X)
+	//		PARAMS:	integer		index, 0 to 4
+	//				integer		value
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	long index = ABLi_popInteger();
+	long value = ABLi_popInteger();
+	campaignglobals::set(index, (int)value);
+}
+
+//-----------------------------------------------------------------------------
+
+void execToggleRepairTruck (void) {
+
+	// TOGGLE REPAIR TRUCK (MC2X): flips the repair truck support option for
+	// the rest of the mission, as togglesalvagecraft does the salvage craft.
+	if (LogisticsData::instance)
+		LogisticsData::instance->repairTruckOverride = LogisticsData::instance->canHaveRepairTruck() ? 0 : 1;
+}
+
+void execToggleArtilleryPiece (void) {
+
+	// TOGGLE ARTILLERY PIECE (MC2X): the same for the artillery piece.
+	if (LogisticsData::instance)
+		LogisticsData::instance->artilleryPieceOverride = LogisticsData::instance->canHaveArtilleryPiece() ? 0 : 1;
+}
+
+//-----------------------------------------------------------------------------
+
+void execToggleDeployer (void) {
+
+	// TOGGLE DEPLOYER (MC2X): flips MC2X's Deployer support button for the
+	// rest of the mission, as togglerepairtruck does the repair truck.
+	if (LogisticsData::instance)
+		LogisticsData::instance->deployerOverride = LogisticsData::instance->canHaveMC2XSupport(mc2xsupport::kDeployer) ? 0 : 1;
+}
+
+void execSetDeployerEnabled (void) {
+
+	// SET DEPLOYER ENABLED (MC2X): see toggledeployer.
+	bool enabled = ABLi_popBoolean();
+	if (LogisticsData::instance)
+		LogisticsData::instance->deployerOverride = enabled ? 1 : 0;
+}
+
+//-----------------------------------------------------------------------------
+
+void execAutoScan (void) {
+
+	// AUTOSCAN (MC2X): true when the player turned on MC2X's AutoScan
+	// option (its idle units repair and capture on their own). This game has
+	// no such option, so false, MC2X's default.
+	ABLi_pushBoolean(false);
+}
+
+//-----------------------------------------------------------------------------
+
+void execAutoMedicalWithinRadius (void) {
+
+	//-----------------------------------------------------
+	//	AUTO MEDICAL WITHIN RADIUS (MC2X): with no enemies within
+	//		the radius, heals the wounds of the pilots of friendly
+	//		units within it. MC2X's player brain calls it for refit
+	//		vehicles, only with its AutoScan option on (autoscan).
+	//		PARAMS:	integer				unit's part id (-1 = self)
+	//				integer or real		radius (meters)
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	long partId = ABLi_popInteger();
+	float radius = ABLi_popIntegerReal();
+
+	GameObjectPtr obj = getObject(partId);
+	if (!obj || !obj->isMover())
+		return;
+	if (countEnemiesWithin(obj, radius) > 0)
+		return;
+	for (long i = 0; i < ObjectManager->getNumMovers(); i++) {
+		MoverPtr mover = ObjectManager->getMover(i);
+		if (!mover || !mover->getExistsAndAwake() || mover->isDestroyed())
+			continue;
+		if (!mover->getTeam() || !obj->isFriendly(mover->getTeam()))
+			continue;
+		if (obj->distanceFrom(mover->getPosition()) > radius)
+			continue;
+		MechWarriorPtr pilot = mover->getPilot();
+		if (pilot && (pilot->getStatus() == WARRIOR_STATUS_NORMAL) && (pilot->getWounds() > 0.0f))
+			pilot->setWounds(0.0f);
+	}
+}
+
 void execAutoRepairWithinRadius (void) {
 
 	//-----------------------------------------------------
@@ -7004,25 +7267,62 @@ void execAutoRepairWithinRadius (void) {
 // missions' usage, on stock engine calls; no Omnitech code.
 //*****************************************************************************
 
-// Brain changes (setbrain, and addmovertoplayer's switch to pbrain) are
-// queued: compiling a brain resets the ABL compiler's globals, and the unit
-// asking may be running the brain being replaced. Mission::update applies
-// the queue before any script runs that frame.
+// Brain changes (setbrain, addmovertoplayer's switch to pbrain, and the new
+// pilot and brain of addnewpilottoplayer) are queued: compiling a brain
+// resets the ABL compiler's globals, and the unit asking may be running the
+// brain being replaced. Mission::update applies the queue before any script
+// runs that frame.
 struct QueuedBrain {
 	GameObjectWatchID	who;
 	char				name[64];
+	char				pilot[64];		// a new pilot's file name, or empty
 };
 static std::vector<QueuedBrain> QueuedBrains;
 
-static void queueBrain (GameObjectPtr obj, const char* name) {
+static void queueBrain (GameObjectPtr obj, const char* name, const char* pilot = NULL) {
 
 	if (!obj || !name || !name[0])
 		return;
 	QueuedBrain q;
+	if ((strlen(name) >= sizeof(q.name)) || (pilot && (strlen(pilot) >= sizeof(q.pilot)))) {
+		fprintf(stderr, "setbrain: brain or pilot name too long (%s, %s); part %ld unchanged\n",
+			name, pilot ? pilot : "", obj->getPartId());
+		return;
+	}
 	q.who = obj->getWatchID();
 	strncpy(q.name, name, sizeof(q.name) - 1);
 	q.name[sizeof(q.name) - 1] = '\0';
+	strncpy(q.pilot, pilot ? pilot : "", sizeof(q.pilot) - 1);
+	q.pilot[sizeof(q.pilot) - 1] = '\0';
 	QueuedBrains.push_back(q);
+}
+
+// addnewpilottoplayer: a new pilot from its file, with a brain, in a mover.
+// The pilot joins the mover's team, the force bar shows the new picture, and
+// a player's new pilot joins the campaign roster (Omnitech's "DO NOT add
+// pilots used in the campaign before" warns that their record is replaced).
+static void applyNewPilot (MoverPtr mover, const char* pilotName, const char* brainName) {
+
+	FullPathFileName pilotFile;
+	pilotFile.init(warriorPath, pilotName, ".fit");
+	FullPathFileName brainFile;
+	brainFile.init(warriorPath, brainName, ".abl");
+	if (!fileExists(pilotFile) || !fileExists(brainFile)) {
+		fprintf(stderr, "addnewpilottoplayer: no pilot %s or brain %s\n", (const char*)pilotFile, (const char*)brainFile);
+		return;
+	}
+	const bool players = (mover->getCommanderId() == Commander::home->getId());
+	if (players)
+		mission->missionInterface->removeMover(mover);
+	mover->loadPilot(pilotName, brainName, NULL);
+	if (mover->getPilot() && mover->getTeam())
+		mover->getPilot()->setTeam(mover->getTeam());
+	if (players) {
+		mission->missionInterface->addMover(mover);
+		if (LogisticsData::instance && !LogisticsData::instance->hirePilot(pilotName))
+			fprintf(stderr, "addnewpilottoplayer: %s is not in pilots.csv, not on the roster after the mission\n", pilotName);
+	}
+	fprintf(stderr, "addnewpilottoplayer: part %ld now has %s, running %s\n", mover->getPartId(), pilotName, brainName);
 }
 
 void ablClearQueuedBrains (void) {
@@ -7038,6 +7338,11 @@ void ablApplyQueuedBrains (void) {
 	todo.swap(QueuedBrains);
 	for (size_t i = 0; i < todo.size(); i++) {
 		GameObjectPtr obj = ObjectManager->getByWatchID(todo[i].who);
+		if (todo[i].pilot[0]) {
+			if (obj && obj->isMover() && !MPlayer)
+				applyNewPilot((MoverPtr)obj, todo[i].pilot, todo[i].name);
+			continue;
+		}
 		MechWarriorPtr pilot = obj ? obj->getPilot() : NULL;
 		if (!pilot)
 			continue;
@@ -7168,11 +7473,14 @@ void execSetBrain (void) {
 void execSetTextMsg (void) {
 
 	//-----------------------------------------------------
-	//	SET TEXT MSG (Omnitech):
+	//	SET TEXT MSG, SET LARGE MSG (Omnitech):
 	//		Shows text in the mission's message lines; '*' starts a
-	//		new line. Mode 1 (a box that waits for Enter) and the
-	//		duration are not implemented: every message shows like
-	//		mode 0, for the message lines' own time.
+	//		new line, and a line longer than a message line holds
+	//		goes on in the next. Mode 1 (a box that waits for Enter)
+	//		and the duration are not implemented: every message
+	//		shows like mode 0, for the message lines' own time.
+	//		setlargemsg (Omnitech's large message box) shows the same
+	//		way.
 	//		PARAMS:	integer		mode (0 timed, 1 wait for Enter)
 	//				char[]		text
 	//				integer		seconds (mode 0)
@@ -7185,20 +7493,56 @@ void execSetTextMsg (void) {
 
 	if (!text || !mission || !mission->missionInterface)
 		return;
-	const char* p = text;
-	while (*p) {
-		const char* end = strchr(p, '*');
-		size_t len = end ? (size_t)(end - p) : strlen(p);
-		char line[128];		// ControlGui chat lines hold 127 characters
-		size_t n = (len < sizeof(line) - 1) ? len : sizeof(line) - 1;
-		memcpy(line, p, n);
-		line[n] = '\0';
-		if (n)
-			mission->missionInterface->getControlGui()->setChatText("", line, 0x00ffffff, 0);
-		p += len;
-		if (*p == '*')
-			p++;
+	// ControlGui chat lines hold 511 characters (ChatInfo::message)
+	const std::vector<std::string> lines = msglines::split(text, 511);
+	for (size_t i = 0; i < lines.size(); i++)
+		mission->missionInterface->getControlGui()->setChatText("", lines[i].c_str(), 0x00ffffff, 0);
+}
+
+void execHirePilot (void) {
+
+	//-----------------------------------------------------
+	//	HIRE PILOT (Omnitech): puts a pilot (file name, as in
+	//		pilots.csv) on the player's roster for the rest of
+	//		the campaign.
+	//		PARAMS:	char[]		pilot file name
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	char* pilotName = ABLi_popCharPtr();
+	if (MPlayer || !LogisticsData::instance || !pilotName)
+		return;
+	if (LogisticsData::instance->hirePilot(pilotName))
+		fprintf(stderr, "hirepilot: %s joins the roster\n", pilotName);
+	else
+		fprintf(stderr, "hirepilot: no pilot %s in pilots.csv\n", pilotName);
+}
+
+void execAddNewPilotToPlayer (void) {
+
+	//-----------------------------------------------------
+	//	ADD NEW PILOT TO PLAYER (Omnitech): a new pilot from
+	//		its file, with a brain, in one of the player's units
+	//		(applyNewPilot). Applied before the next frame's
+	//		scripts run.
+	//		PARAMS:	integer		part id
+	//				char[]		pilot file name
+	//				char[]		brain name
+	//		RETURN: NONE
+	//-----------------------------------------------------
+
+	long partId = ABLi_popInteger();
+	char* pilotName = ABLi_popCharPtr();
+	char* brainName = ABLi_popCharPtr();
+
+	GameObjectPtr obj = getObject(partId);
+	if (!obj || !obj->isMover() || !pilotName || !pilotName[0])
+		return;
+	if (!brainName || !brainName[0]) {
+		fprintf(stderr, "addnewpilottoplayer: no brain given for %s, using pbrain\n", pilotName);
+		brainName = (char*)"pbrain";
 	}
+	queueBrain(obj, brainName, pilotName);
 }
 
 void execAddResourcePoints (void) {
@@ -7362,25 +7706,27 @@ void execSetMechGesture (void) {
 
 void initABL (void) {
 
+	// Twice stock's sizes, for the doubled limits below (Omnitech 6.28 puts
+	// all of ABL in one 4,096,000-byte heap)
 	AblSymbolHeap = new UserHeap;
-	long heapErr = AblSymbolHeap->init(767999);
+	long heapErr = AblSymbolHeap->init(1535999);
 	if (heapErr != NO_ERR)
 		ABL_Fatal(0, "ABLi_init: unable to create ABL symbol table heap");
 
 	AblStackHeap = new UserHeap;
-	heapErr = AblStackHeap->init(511999);
+	heapErr = AblStackHeap->init(1023999);
 	if (heapErr != NO_ERR)
 		ABL_Fatal(0, "ABLi_init: unable to create ABL stack heap");
 
 	AblCodeHeap = new UserHeap;
-	heapErr = AblCodeHeap->init(307199);
+	heapErr = AblCodeHeap->init(614399);
 	if (heapErr != NO_ERR)
 		ABL_Fatal(0, "ABLi_init: unable to create ABL code heap");
 
-	ABLi_init(20479, //AblRunTimeStackSize,
-			  102400, //AblMaxCodeBlockSize,
-			  200, //AblMaxRegisteredModules,
-			  100, //AblMaxStaticVariables,
+	ABLi_init(ABL_RUNTIME_STACK_SIZE,
+			  ABL_MAX_CODE_BUFFER_SIZE,
+			  ABL_MAX_REGISTERED_MODULES,
+			  ABL_MAX_STATIC_VARIABLES,
 			  ablSystemMallocCallback,
 			  ablStackMallocCallback,
 			  ablCodeMallocCallback,
@@ -7447,7 +7793,8 @@ void initABL (void) {
 	ABLi_addFunction("setrealmemory", false, "ir", NULL, execSetRealMemory);
 	ABLi_addFunction("hasmovegoal", false, NULL, "b", execHasMoveGoal);
 	ABLi_addFunction("hasmovepath", false, NULL, "b", execHasMovePath);
-	ABLi_addFunction("sortweapons", false, "Ii", "i", execSortWeapons);
+	// three arguments, as execSortWeapons pops (no script calls it)
+	ABLi_addFunction("sortweapons", false, "Iii", "i", execSortWeapons);
 	ABLi_addFunction("getvisualrange", false, "i", "r", execGetVisualRange);
 	ABLi_addFunction("getunitmates", false, "iI", "i", execGetUnitMates);
 	ABLi_addFunction("gettacorder", false, "irI", "i", execGetTacOrder);
@@ -7562,7 +7909,20 @@ void initABL (void) {
 	ABLi_addFunction("convertcoords", false, "iRI", "i", execConvertCoords);
 	ABLi_addFunction("newmoveto", true, "Ri", "i", execCoreMoveTo);
 	ABLi_addFunction("newmovetoobject", true, "ii", "i", execCoreMoveToObject);
-	ABLi_addFunction("newpower", true, "b", "i", execCorePower);
+	// newpower: stock (boolean) or wolfman-MC2X (part id, boolean)
+	ABLi_addFunction("newpower", true, "?|b", "i", execNewPower);
+	// wolfman-MC2X commands its shipped missions call
+	ABLi_addFunction("teleporttopoint", false, "iR", NULL, execTeleportToPoint);
+	ABLi_addFunction("setpartid", false, "ii", NULL, execSetPartId);
+	ABLi_addFunction("setunitforcegroup", false, "ii", NULL, execSetUnitForceGroup);
+	ABLi_addFunction("getcampaignglobalvar", false, "i", "i", execGetCampaignGlobalVar);
+	ABLi_addFunction("setcampaignglobalvar", false, "ii", NULL, execSetCampaignGlobalVar);
+	ABLi_addFunction("togglerepairtruck", false, NULL, NULL, execToggleRepairTruck);
+	ABLi_addFunction("toggleartillerypiece", false, NULL, NULL, execToggleArtilleryPiece);
+	ABLi_addFunction("toggledeployer", false, NULL, NULL, execToggleDeployer);
+	ABLi_addFunction("setdeployerenabled", false, "b", NULL, execSetDeployerEnabled);
+	ABLi_addFunction("autoscan", false, NULL, "b", execAutoScan);
+	ABLi_addFunction("automedicalwithinradius", false, "i*", NULL, execAutoMedicalWithinRadius);
 	ABLi_addFunction("newattack", true, "ii", "i", execCoreAttack);
 	ABLi_addFunction("newcapture", true, "ii", "i", execCoreCapture);
 	ABLi_addFunction("newscan", true, "ii", "i", execCoreScan);
@@ -7676,6 +8036,9 @@ void initABL (void) {
 	ABLi_addFunction("removemoverfromplayer", false, "i", NULL, execRemoveMoverFromPlayer);
 	ABLi_addFunction("setbrain", false, "iC", NULL, execSetBrain);
 	ABLi_addFunction("settextmsg", false, "iCi", NULL, execSetTextMsg);
+	ABLi_addFunction("setlargemsg", false, "iCi", NULL, execSetTextMsg);
+	ABLi_addFunction("hirepilot", false, "C", NULL, execHirePilot);
+	ABLi_addFunction("addnewpilottoplayer", false, "iCC", NULL, execAddNewPilotToPlayer);
 	ABLi_addFunction("addresourcepoints", false, "i", NULL, execAddResourcePoints);
 	ABLi_addFunction("addmoney", false, "i", NULL, execAddMoney);
 	ABLi_addFunction("setsalvagecraftenabled", false, "b", NULL, execSetSalvageCraftEnabled);

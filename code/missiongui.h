@@ -57,7 +57,7 @@ extern UserHeapPtr guiHeap;
 void *gMalloc (long size);
 void gFree (void *me);
 
-#define MAX_COMMAND 107
+#define MAX_COMMAND 110
 //--------------------------------------------------------------------------------------
 class MissionInterfaceManager
 {
@@ -138,6 +138,12 @@ public:
 		long						vehicleID[MAX_TEAMS];
 		Stuff::Vector3D				dragStart;
 		Stuff::Vector3D				dragEnd;
+		//VR: the drag box on the ground, its outline round the edges and back
+		//to the first point (updateVRDragOutline, drawVRDragBox)
+		enum { kVRDragSteps = 16, kVRDragPoints = 4 * kVRDragSteps + 1 };
+		Stuff::Vector3D				vrDragOutline[kVRDragPoints];
+		Stuff::Vector3D				vrDragCentre;
+		long						vrDragPoints;
 		bool						selectClicked;			// left click
 		bool						commandClicked;			// usually right clicked
 		bool						cameraClicked;
@@ -210,6 +216,8 @@ public:
 		
 		virtual void update (void);
 		virtual void drawVTOL (void);
+		//VR: the drag box on the terrain, drawn for each eye (GameCamera::render)
+		void drawVRDragBox (void);
 		virtual void render (void);
 						
 		void	initMechs(){ controlGui.initMechs(); }	
@@ -271,6 +279,11 @@ public:
 
 		bool	isPaused();
 		bool	isPausedWithoutMenu();
+		//a phone's tabletop: the finger is on the interface, not the battle
+		bool	isOverInterface( long x, long y );
+		//the tabletop: the panel and buttons are at x, y, the pause menu aside
+		//(where the table must not show, vr_eye::clearRadius)
+		bool	isOverPanel( long x, long y );
 		int		togglePause();
 		int		togglePauseWithoutMenu();
 		int		toggleHoldPosition();
@@ -308,10 +321,18 @@ public:
 	private:
 
 		void makeForceGroup( int forceGroup );
+		static bool countsInForceGroup( Mover* pMover );
+		static void liveForceGroups( bool live[10] );
+		static void stepForceGroup( int direction );
+		static void showForceGroupText( int textId, int group );
+		// the force group last selected or made (-1 none), where the next /
+		// previous group commands count from
+		static int lastForceGroup;
 		bool moveCameraAround( bool lineOfSight, bool passable, bool ctrl, bool bGui, long moverCount, long nonMoverCount );
 		bool canJump(); // selected units can jump
 		bool canJumpToWPos();
 		void doDrag(bool bGui);
+		void updateVRDragOutline (void);
 
 
 		int attackShort();
@@ -328,6 +349,9 @@ public:
 		int conserveAmmo();
 		int selectVisible();
 		int addVisibleToSelection();
+		int selectNextForceGroup();
+		int selectPreviousForceGroup();
+		int makeNewForceGroup();
 		int aimLeg();
 		int aimArm();
 		int aimHead();

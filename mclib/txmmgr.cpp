@@ -16,6 +16,8 @@
 #include"txmmgr.h"
 #endif
 
+#include"mc2xart.h"
+
 #ifndef TGAINFO_H
 #include"tgainfo.h"
 #endif
@@ -49,6 +51,8 @@
 #include<gosfx/gosfxheaders.hpp>
 #include <utils/gl_utils.h>
 #include "render_heuristics.h"
+#include "vr_edge_fade.h"
+#include "terrain.h"
 
 //---------------------------------------------------------------------------
 // static globals
@@ -86,6 +90,26 @@ static void noteCacheBytes (long delta)
 	{
 		s_cacheLogged = s_cacheBytes - (s_cacheBytes % step);
 		fprintf(stderr, "[TXMCACHE] compressed textures in RAM: %ld MB (new high)\n", s_cacheLogged / (1024 * 1024));
+	}
+}
+
+// Texture handles in use (on the GPU), logged at each new high-water step of
+// 50 up to the MAX_MC2_GOS_TEXTURES limit, so a log shows how close a
+// mission and its settings come to running out. Starts again with each
+// mission (turn back to 0).
+static long s_handlesLogged = 0;
+static long s_handlesTurn = 0;
+static void noteHandles (long used, int64_t bytes)
+{
+	if (turn < s_handlesTurn)
+		s_handlesLogged = 0;
+	s_handlesTurn = turn;
+	const long step = 50;
+	if (used >= s_handlesLogged + step)
+	{
+		s_handlesLogged = used - (used % step);
+		fprintf(stderr, "[TXM] texture handles in use: %ld of %d, about %ld MB (new high)\n",
+			used, MAX_MC2_GOS_TEXTURES, long(bytes / (1024 * 1024)));
 	}
 }
 
@@ -396,7 +420,9 @@ void MC_TextureManager::flush (bool justTextures)
 	Check_Object(gosFX::EffectLibrary::Instance);
 
 	FullPathFileName effectsName;
-	effectsName.init(effectsPath,"mc2.fx","");
+	char effectsFile[128];	// or wolfman-MC2X's mc2x.fx
+	stockOrMC2XFileName(effectsPath, "mc2.fx", effectsFile, sizeof(effectsFile));
+	effectsName.init(effectsPath,effectsFile,"");
 
 	File effectFile;
 	long result = effectFile.open(effectsName);
@@ -568,7 +594,46 @@ bool MC_TextureManager::flushCache (void)
 	}
 	
   	//gosASSERT(cacheNotFull);
+	if (!cacheNotFull)
+		logFullCache();
 	return cacheNotFull;
+}
+
+// Why nothing could be evicted: every handle in use counted by how recently
+// it was used, and whether it may be evicted at all. Logged for the first
+// few turns that run out in a mission, then every 300th, since the PAUSE
+// that follows repeats for every texture asked for.
+void MC_TextureManager::logFullCache (void)
+{
+	static long lastTurnLogged = -1;
+	static long turnsLogged = 0;
+	if (turn == lastTurnLogged)
+		return;
+	if (turn < lastTurnLogged)
+		turnsLogged = 0;		// a new mission
+	lastTurnLogged = turn;
+	if ((turnsLogged++ >= 10) && ((turnsLogged % 300) != 0))
+		return;
+
+	long inUse = 0, thisTurn = 0, lastSecond = 0, unique = 0, neverFlush = 0;
+	for (long i=0;i<MC_MAXTEXTURES;i++)
+	{
+		const MC_TextureNode& node = masterTextureNodes[i];
+		if ((node.gosTextureHandle == CACHED_OUT_HANDLE) || (node.gosTextureHandle == 0xffffffff))
+			continue;
+		inUse++;
+		if (node.uniqueInstance)
+			unique++;
+		if (node.neverFLUSH & 1)
+			neverFlush++;
+		if (node.lastUsed >= turn)
+			thisTurn++;
+		else if (node.lastUsed > turn - s_turnRate.turnsFor(1000, 30))
+			lastSecond++;
+	}
+	fprintf(stderr, "[TXM] out of texture handles at turn %ld (%.1f turns/s): %ld in use, "
+		"%ld used this turn, %ld more in the last second, %ld unique, %ld never flushed\n",
+		turn, s_turnRate.turnsPerSecond, inUse, thisTurn, lastSecond, unique, neverFlush);
 }
 
 void MC_TextureManager::addRenderShape(DWORD nodeId, TG_RenderShape* render_shape, DWORD flags)
@@ -855,14 +920,14 @@ public:
 		gos_ApplyRenderMaterial(mat_);
 	}
 
-	void render(const TG_RenderShape& rs, const mat4& world, const mat4& wvp, float hud_element)
+	void render(const TG_RenderShape& rs, const mat4& world, const mat4& wvp, float hud_element, float vr_sky)
 	{
 		gos_SetRenderViewport(rs.viewport_[2], rs.viewport_[3], rs.viewport_[0], rs.viewport_[1]);
 
 		gos_SetRenderMaterialParameterMat4(world_, (const float*)world);
 		gos_SetRenderMaterialParameterMat4(wvp_, (const float*)wvp);
 
-		const float mesh_params[4] = { rs.alpha_, hud_element, 0.0f, 0.0f };
+		const float mesh_params[4] = { rs.alpha_, hud_element, vr_sky, 0.0f };
 		gos_SetRenderMaterialParameterFloat4(mesh_params_, mesh_params);
 
 		gos_SetRenderMaterialParameterFloat4(sun_color_, rs.lights_.lightColor[HW_LIGHT_SUN]);
@@ -986,6 +1051,9 @@ void MC_TextureManager::renderHardwareNodes (DWORD mustHave, DWORD mustNotHave)
 			// HUD element but solid)
 			const float hudElement = ((masterHardwareVertexNodes[i].flags & MC2_ISCOMPASS) && (masterHardwareVertexNodes[i].flags & MC2_DRAWALPHA)) ? 1.0f : 0.0f;
 
+			// VR: the sky is the solid HUD element; see the shader for why it fades
+			const float vrSky = (gos_IsVR() && (masterHardwareVertexNodes[i].flags & MC2_ISCOMPASS) && (masterHardwareVertexNodes[i].flags & MC2_DRAWSOLID)) ? 1.0f : 0.0f;
+
 			uint32_t totalShapes = masterHardwareVertexNodes[i].numShapes;
 			// in case less shapes were addded in Render() that it was "promised" in Update(), generally etter to investigate and remove all such cases
 			if (masterHardwareVertexNodes[i].currentShape != (masterHardwareVertexNodes[i].shapes + masterHardwareVertexNodes[i].numShapes))
@@ -1017,14 +1085,27 @@ void MC_TextureManager::renderHardwareNodes (DWORD mustHave, DWORD mustNotHave)
 						shape_renderer.setMaterial(masterTextureNodes[textureIndex].get_gosTextureHandle());
 
 					TG_RenderShape* rs = masterHardwareVertexNodes[i].shapes + sh;
-					shape_renderer.render(*rs, gos2my(rs->mw_), gos2my(rs->mvp_), hudElement);
+					if (rs->retained_)
+						TG_Shape::forThisEye(*rs);
+					shape_renderer.render(*rs, gos2my(rs->mw_), gos2my(rs->mvp_), hudElement, vrSky);
 				}
 
 			}
 
 			//Reset the list to zero length to avoid drawing more then once!
 			//Also comes in handy if gameLogic is not called.
-			masterHardwareVertexNodes[i].currentShape = masterHardwareVertexNodes[i].shapes;
+			// (what is on the mesh list stays)
+			TG_RenderShape* keep = masterHardwareVertexNodes[i].shapes;
+			for (uint32_t sh = 0; sh < totalShapes; ++sh)
+			{
+				if (masterHardwareVertexNodes[i].shapes[sh].retained_)
+				{
+					if (keep != masterHardwareVertexNodes[i].shapes + sh)
+						*keep = masterHardwareVertexNodes[i].shapes[sh];
+					keep++;
+				}
+			}
+			masterHardwareVertexNodes[i].currentShape = keep;
 			//masterHardwareVertexNodes[i].numShapes = 0;
 		}
 	}
@@ -1108,6 +1189,20 @@ void MC_TextureManager::renderLists (void)
     sceneData_->fog_color[2] = fc.x;
     sceneData_->fog_color[3] = fc.w;
     sceneData_->baseVertexColor = uint32_to_vec4(BaseVertexColor).zyxw();
+    if (gos_IsVR() && land && !gos_GetVRTabletop())     // the tabletop: no fade (Terrain::geometry)
+    {
+        const vr_edge_fade::Range edgeRange = vr_edge_fade::rangeFor(Terrain::visibleVerticesPerSide, Terrain::worldUnitsPerVertex);
+        const Stuff::Vector3D edgeCentre = eye->getPosition();
+        // the shaders' world is the camera origin's: x is -x, z is y
+        sceneData_->vr_edge[0] = -edgeCentre.x;
+        sceneData_->vr_edge[1] = edgeCentre.y;
+        sceneData_->vr_edge[2] = edgeRange.start;
+        sceneData_->vr_edge[3] = edgeRange.invWidth;
+    }
+    else
+    {
+        sceneData_->vr_edge[0] = sceneData_->vr_edge[1] = sceneData_->vr_edge[2] = sceneData_->vr_edge[3] = 0.0f;
+    }
     gos_UpdateBuffer(sceneDataBuffer_, sceneData_, 0, sizeof(TG_HWSceneData));
     
     
@@ -1790,12 +1885,15 @@ void MC_TextureManager::renderLists (void)
 
 	//Must turn zCompare back on for FXs
 	gos_SetRenderState( gos_State_ZCompare, 1 );
+
+	meshesRecorded_ = true;
 }
 
 DWORD MC_TextureManager::update (void)
 {
 	DWORD numTexturesFreed = 0;
 	currentUsedTextures = 0;
+	int64_t usedBytes = 0;
 
 	// free textures unused for 2 seconds (60 turns at the old ~30 fps).
 	// -bench: a turn is a fixed 1/30 s of game time, so keep the 30 turns
@@ -1828,10 +1926,14 @@ DWORD MC_TextureManager::update (void)
 			//Count ACTUAL number of textures being used.
 			// ALSO can't count on turn being right.  Logistics does not update unless simple Camera is up!!
 			if (masterTextureNodes[i].gosTextureHandle != CACHED_OUT_HANDLE)
+			{
 				currentUsedTextures++;
+				usedBytes += masterTextureNodes[i].approxBytes();
+			}
 		}
 	}
-	
+
+	noteHandles(currentUsedTextures, usedBytes);
 	return numTexturesFreed;
 }
 
@@ -1889,7 +1991,7 @@ DWORD MC_TextureManager::textureFromMemory (DWORD *data, gos_TextureFormat key, 
 	}
 	
 	actualTextureSize += txmSize;
-	DWORD txmCompressSize = LZCompress(lzBuffer2,(MemoryPtr)data,txmSize);
+	DWORD txmCompressSize = LZCompress(lzBuffer2,(MemoryPtr)data,txmSize,LZ_COMPRESS_FAST);
 	compressedTextureSize += txmCompressSize;
 	
  	//-------------------------------------------------------
@@ -2057,7 +2159,7 @@ DWORD MC_TextureManager::loadTexture (const char *textureFullPathName, gos_Textu
 		textureFile.close();
 
 		actualTextureSize += txmSize;
-		DWORD txmCompressSize = LZCompress(lzBuffer2,lzBuffer1,txmSize);
+		DWORD txmCompressSize = LZCompress(lzBuffer2,lzBuffer1,txmSize,LZ_COMPRESS_FAST);
 		compressedTextureSize += txmCompressSize;
 
 		masterTextureNodes[i].textureData = (DWORD *)textureCacheHeap->Malloc(txmCompressSize);

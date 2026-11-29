@@ -144,6 +144,30 @@ void MPHostGame::begin()
 	status = RUNNING;
 	LogisticsDialog::begin();
 	bShowDlg = 0;
+
+	// A name to start from, as Host stays greyed out while the box is empty: the
+	// player's own, or just "Game". Only what a game's name can carry (printable
+	// ASCII, no '%'), so the box shows what the others will see. In English: the
+	// port ships no other language.
+	EString name;
+	edits[0].getEntry(name);
+	if ( !name.Length() )
+	{
+		char player[17];
+		int length = 0;
+		for ( const char* c = prefs.playerName[0]; *c && length < 16; c++ )
+		{
+			if ( *c >= 0x20 && *c <= 0x7E && *c != '%' )
+				player[length++] = *c;
+		}
+		player[length] = 0;
+		char text[64];
+		if ( length )
+			snprintf( text, sizeof(text), "%s's game", player );
+		else
+			snprintf( text, sizeof(text), "Game" );
+		edits[0].setEntry( EString(text) );
+	}
 }
 
 
@@ -202,6 +226,8 @@ int	MPHostGame::handleMessage( unsigned long message, unsigned long who)
 			LogisticsOneButtonDialog::instance()->setText( IDS_ERROR_NOT_CONNECTED, IDS_DIALOG_OK, IDS_DIALOG_OK );
 			LogisticsOneButtonDialog::instance()->setFont( IDS_MP_CONNECT_ERROR_NO_CONNECTION_FONT );
 			bShowDlg = true;
+			// not YES, or whoever opened this goes on to a lobby there is not; update() ends it as NO
+			status = RUNNING;
 		}
 
 	}

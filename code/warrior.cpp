@@ -104,6 +104,7 @@
 #define	TESTING_WITH_PLAYER	1
 
 #include"platform_windows.h"
+#include<utils/str_bounded.h>
 
 enum {
 	T_A = 0,
@@ -1052,7 +1053,7 @@ long MechWarrior::init (FitIniFile* warriorFile) {
 	if (result != NO_ERR)
 		photoIndex = 0;
 
-	strcpy( callsign, name );
+	copyBounded( callsign, name );
     const int len = strlen( callsign );
 	for ( int i = 0; i < len; i ++ )
 		CharUpper( callsign );
@@ -1304,6 +1305,12 @@ void SituationOrders::init (void) {
 
 void MechWarrior::radioMessage (long message, bool propogateIfMultiplayer) 
 {
+	// radios use their heap, packets, sound and the RNG
+	if (MovePathManager::onWorker()) {
+		MovePathManager::deferRadio(this, message, propogateIfMultiplayer);
+		return;
+	}
+
 bool limitFrequency = true;
 
 	if (message >= RADIO_MESSAGE_COUNT)
@@ -4039,9 +4046,9 @@ bool MechWarrior::movementDecisionTree (void) {
 				// to it. If it happens to be adjacent to blocked
 				// cells, this could be off...
 				if (moveTarget->isBuilding()) {
-					BuildingPtr building = (BuildingPtr)moveTarget;
+					// virtual on GameObject: a turret also says isBuilding(), and is no Building
 					long goalRow = 0, goalCol = 0;
-					bool foundGoal = building->calcAdjacentAreaCell(getVehicle()->moveLevel, -1, goalRow, goalCol);
+					bool foundGoal = moveTarget->calcAdjacentAreaCell(getVehicle()->moveLevel, -1, goalRow, goalCol);
 					if (foundGoal)
 						land->cellToWorld(goalRow, goalCol, targetPos);
 					else {
@@ -6050,9 +6057,9 @@ long MechWarrior::orderMoveToObject (bool unitOrder, bool setTacOrder, long orig
 		// to it. If it happens to be adjacent to blocked
 		// cells, this could be off...
 		if (target->isBuilding()) {
-			BuildingPtr building = (BuildingPtr)target;
+			// virtual on GameObject: a turret also says isBuilding(), and is no Building
 			long goalRow = 0, goalCol = 0;
-			bool foundGoal = building->calcAdjacentAreaCell(getVehicle()->moveLevel, fromArea, goalRow, goalCol);
+			bool foundGoal = target->calcAdjacentAreaCell(getVehicle()->moveLevel, fromArea, goalRow, goalCol);
 			if (foundGoal)
 				land->cellToWorld(goalRow, goalCol, goal);
 			else {
@@ -7373,6 +7380,9 @@ long MechWarrior::loadBrainParameters (FitIniFile* brainFile, long warriorId) {
 				result = brainFile->readIdLong("NumValues", numValues);
 				if (result != NO_ERR)
 					return(result);
+				// NumValues is data: keep it within values[]
+				if ((numValues < 0) || (numValues > 1024))
+					return(TOO_MANY_ELEMENTS);
 
 				int values[1024];
 				result = brainFile->readIdIntArray("Values", values, numValues);
@@ -7388,6 +7398,9 @@ long MechWarrior::loadBrainParameters (FitIniFile* brainFile, long warriorId) {
 				result = brainFile->readIdLong("NumValues", numValues);
 				if (result != NO_ERR)
 					return(result);
+				// NumValues is data: keep it within values[]
+				if ((numValues < 0) || (numValues > 1024))
+					return(TOO_MANY_ELEMENTS);
 
 				float values[1024];
 				result = brainFile->readIdFloatArray("Values", values, numValues);
@@ -7793,9 +7806,9 @@ long MechWarrior::calcTacOrder (long goalAction,
 				// to it. If it happens to be adjacent to blocked
 				// cells, this could be off...
 				if (currentTarget->isBuilding()) {
-					BuildingPtr building = (BuildingPtr)currentTarget;
+					// virtual on GameObject: a turret also says isBuilding(), and is no Building
 					long goalRow = 0, goalCol = 0;
-					bool foundGoal = building->calcAdjacentAreaCell(getVehicle()->moveLevel, fromArea, goalRow, goalCol);
+					bool foundGoal = currentTarget->calcAdjacentAreaCell(getVehicle()->moveLevel, fromArea, goalRow, goalCol);
 					if (foundGoal)
 						land->cellToWorld(goalRow, goalCol, goal);
 					else {
@@ -8199,8 +8212,9 @@ void MechWarrior::copyToData (MechWarriorData &data)
 	data.mainGoalObjectWID = mainGoalObjectWID;
 	data.mainGoalLocation = mainGoalLocation;
 	data.mainGoalControlRadius = mainGoalControlRadius;
-	data.lastGoalPathSize = lastGoalPathSize;
-	MemCpy(data.lastGoalPath,lastGoalPath);
+	// a goal path longer than a save holds is saved as none (no restriction)
+	data.lastGoalPathSize = savedCountValid(lastGoalPathSize,MAX_SAVED_GLOBAL_PATH) ? lastGoalPathSize : 0;
+	memcpy(data.lastGoalPath,lastGoalPath,sizeof(data.lastGoalPath));
 	
 	MemCpy(data.newTacOrderReceived,newTacOrderReceived);
 	MemCpy(data.tacOrder,tacOrder);
@@ -8269,11 +8283,11 @@ void MechWarrior::copyFromData (MechWarriorData &data)
 {
 	used = data.used;
 
-	strcpy(name,data.name);
-	strcpy(callsign,data.callsign);
-	strcpy(videoStr,data.videoStr);
-	strcpy(audioStr,data.audioStr);
-	strcpy(brainStr,data.brainStr);
+	copyBounded(name,data.name);
+	copyBounded(callsign,data.callsign);
+	copyBounded(videoStr,data.videoStr);
+	copyBounded(audioStr,data.audioStr);
+	copyBounded(brainStr,data.brainStr);
 
 	index = data.index;
 	paintScheme = data.paintScheme;
@@ -8335,12 +8349,12 @@ void MechWarrior::copyFromData (MechWarriorData &data)
 	mainGoalLocation = data.mainGoalLocation;
 	mainGoalControlRadius = data.mainGoalControlRadius;
 	lastGoalPathSize = data.lastGoalPathSize;
-	if (!savedCountValid(lastGoalPathSize,MAX_GLOBAL_PATH))
+	if (!savedCountValid(lastGoalPathSize,MAX_SAVED_GLOBAL_PATH))
 	{
 		PAUSE(("Saved goal path of %d areas is out of range. Dropped",(int)lastGoalPathSize));
 		lastGoalPathSize = 0;
 	}
-	MemCpy(lastGoalPath,data.lastGoalPath);
+	memcpy(lastGoalPath,data.lastGoalPath,sizeof(data.lastGoalPath));
 	
 	MemCpy(newTacOrderReceived, data.newTacOrderReceived);
 	MemCpy(tacOrder, data.tacOrder);
@@ -8384,14 +8398,14 @@ void MechWarrior::copyFromData (MechWarriorData &data)
 
 	// a bad save must not index past these arrays: drop the path, and the
 	// unit works out a new one, as pathType undefined always does
-	bool movePathsValid = savedStepsValid(moveOrders.numGlobalSteps,moveOrders.curGlobalStep,MAX_GLOBAL_PATH);
+	bool movePathsValid = savedGlobalPathValid(moveOrders.numGlobalSteps,moveOrders.curGlobalStep,
+		moveOrders.path[0]->globalStep,moveOrders.path[1]->globalStep,MAX_SAVED_GLOBAL_PATH);
 	for (long i = 0; i < 2; i++)
 	{
 		const MovePath* movePath = moveOrders.path[i];
 		movePathsValid = movePathsValid &&
 			savedCountValid(movePath->numSteps,MAX_STEPS_PER_MOVEPATH) &&
-			savedStepsValid(movePath->numStepsWhenNotPaused,movePath->curStep,MAX_STEPS_PER_MOVEPATH) &&
-			savedIndexValid(movePath->globalStep,MAX_GLOBAL_PATH);
+			savedStepsValid(movePath->numStepsWhenNotPaused,movePath->curStep,MAX_STEPS_PER_MOVEPATH);
 	}
 	if (!movePathsValid)
 	{

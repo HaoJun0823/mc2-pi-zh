@@ -12,7 +12,9 @@
 // z, for where an eye or a pointer points (a pointer taking z went up when
 // the hand pointed down; found in the headset, VR plan Phase 3). Eye bases
 // are unaffected: they are whole matrices. OpenXR view axes: x right, y up,
-// z back. The two differ by a point reflection.
+// z back. In world space the game camera's rows point the same ways (its
+// UP_AXIS row points up, measured on the tabletop on 2026-11-16), so poses
+// pass between them unchanged; the screen's flips are projectZ's.
 namespace vr_eye {
 
 // A camera's axes and position in world space.
@@ -81,6 +83,33 @@ const float kMaxGameFov = 120.0f;
 // is no use.
 float gameFieldOfView(const float leftFov[4], const float rightFov[4], float heightOverWidth);
 
+// The tabletop's game camera (AR-TABLETOP.md): it looks straight down
+// (kTableCameraAngle degrees below the horizon) from at least this height, so
+// the whole round terrain window, windowRadius from the point it looks at, is
+// on its screen: every point on the table can then be picked through it, and
+// every unit on the table is in its view. horizontalFov in degrees,
+// heightOverWidth the screen's (0: square). 0 when either is unusable.
+const float kTableCameraAngle = 89.0f;
+float tableCameraAltitude(float windowRadius, float horizontalFov, float heightOverWidth);
+// The tabletop: the radius, in screen pixels, of the largest circle about the
+// screen's centre that stays on the screen and off the interface
+// (covered(x, y, context): the game's panel and buttons there), so the game
+// camera can keep the table clear of it: a point on the table that showed
+// under the panel would click the panel. Looked for along rays from the
+// centre; 0 when the centre itself is covered or there is no screen.
+typedef bool (*ScreenCovered)(int x, int y, void* context);
+float clearRadius(int width, int height, ScreenCovered covered, void* context);
+// VR: the point of the ground (x, y; its height is the ground's there) that
+// shows at (targetX, targetY) on the game camera's screen, found through the
+// projection the game picks by, so the drag box drawn on the ground holds
+// what it selects. onScreen(x, y, context, screen) puts the ground at x, y on
+// the screen (false: it cannot). Newton's method from the guess in x, y,
+// slopes measured step world units apart; true, with x, y moved, once it is
+// within half a pixel, else false with x, y as they were.
+typedef bool (*GroundOnScreen)(float x, float y, void* context, float screen[2]);
+bool groundForScreen(GroundOnScreen onScreen, void* context, float targetX, float targetY,
+        float& x, float& y, float step);
+
 // A field of view given as text (MC2_XR_FOV): its degrees when in the range
 // above, 0 for "0" (keep the game's own), -1 for anything else.
 float parseGameFov(const char* text);
@@ -96,16 +125,35 @@ const float kOverlayTextEyePixels = 0.825f;
 const float kOverlayMarkerShareX = 0.393f / kOverlayTextEyePixels;
 void overlayTextScale(int windowWidth, int windowHeight, int eyeWidth, int eyeHeight, float& scaleX, float& scaleY);
 
-// The size the game runs at in a headset, where its window is only the interface
-// panel. 800x600 (also what a file with no size reads as) makes the panel's text
-// coarse; 1280x960 was judged right in the Quest 2, keeping 800x600's shape, so the
-// game camera does not change. Anything wider than the largest layout (1920) has
-// no interface layout: the panel's contents fill a corner of it, and the options
-// screen can save the headset's own 3664 there. Other sizes stand. True when it
-// changed the size.
+// The interface's layout size in a headset (Environment.screenWidth/Height): the
+// game screen the HUD is laid out on, which sets how large its text is on the
+// panel. Not the pixels it is drawn into (the window's frame, drawableWidth/
+// Height, the headset's full 3664x1920 since gosRenderer::handleEvents stopped
+// resizing it), which set how sharp it is, nor the panel's size in metres
+// (MC2_XR_HUD), which sets how large everything on it looks. See "The
+// interface's three sizes" in planning/future-features/VR-TABLETOP.md.
+// 1280x960 was judged right in the Quest 2 and keeps 800x600's shape, so the
+// game camera does not change (that judgement was made while the frame was
+// still an 800x600 corner, so "800x600 is coarse" was partly the frame).
+// It replaces 800x600 (also what a file with no size reads as) and anything
+// wider than the largest layout (1920), which has none: the panel's contents
+// would fill a corner of it, and the options screen can save the headset's own
+// 3664 there. Other sizes stand. True when it changed the size.
 const int kInterfaceWidth = 1280;
 const int kInterfaceHeight = 960;
 bool fitInterfaceResolution(int& width, int& height);
+
+// The interface panel's width in a headset, for a screen laid out layoutWidth
+// pixels wide. interfaceWidth (MC2_XR_HUD, A + stick) is the width of the
+// mission HUD's kInterfaceWidth layout; every other screen gets the same size
+// per layout pixel. The menus' 800x600 layouts (stock data) are bitmaps made
+// for that size: on a panel as wide as the HUD's each of their pixels was 1.6
+// times as large as a HUD pixel, coarse and with larger text. Now a menu is on
+// a smaller panel, as sharp as the HUD; Omnitech's 1280x1024 front end is as
+// wide as the HUD. A wider layout (a mission at 1600 or 1920, chosen in the
+// options) keeps the HUD's width, as before: wider would leave the view.
+// 0 or less (no size yet): interfaceWidth.
+float panelWidth(float interfaceWidth, int layoutWidth);
 
 // A fixed head rotation given as text (MC2_XR_POSE=yaw,pitch in degrees: yaw
 // about +y, left, then pitch about +x, up, in OpenXR's axes) as a quaternion

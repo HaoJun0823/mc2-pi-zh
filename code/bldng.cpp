@@ -60,6 +60,8 @@
 #include"bldng.h"
 #endif
 
+#include"typename.h"
+
 #ifndef GAMESOUND_H
 #include"gamesound.h"
 #endif
@@ -295,6 +297,7 @@ long BuildingType::init (FilePtr objFile, unsigned long fileSize) {
 		perimeterAlarmTimer = 0.0f;
 
 	result = ObjectType::init(&bldgFile);
+	buildingTypeName = typeNameId(bldgFile, buildingTypeName);
 	teamId = fileTeamId;
 	extentRadius = realExtent;
 	if (perimeterAlarmRange > 0.0f)
@@ -310,7 +313,7 @@ long BuildingType::init (FilePtr objFile, unsigned long fileSize) {
 	if (objectNameID != -1)	
 	{
 		char s[255];
-		cLoadString(objectNameID, s, 254);
+		cLoadStringIfFits(objectNameID, s, 254);	// not used; a long text is no error
 	}
 
 	for (long i=0;i<18;i++)
@@ -723,9 +726,15 @@ long Building::update (void)
 		// if not, find parent in ObjMgr and get its pointer.
 		if ((parentId != 0xffffffff) && (parentId != 0))
 		{
-			parent = ObjectManager->findByCellPosition((parentId>>16),(parentId & 0x0000ffff))->getWatchID();
-			if (ObjectManager->getByWatchID(parent)->canBeCaptured())
-				ObjectManager->getByWatchID(parent)->setFlag(OBJECT_FLAG_CAPTURABLE, true);
+			// a building only: in wolfman-MC2X maps another object can come first
+			// in that cell; none leaves parent 0 (GameObjectManager logs it)
+			GameObjectPtr parentObj = ObjectManager->findByCellPosition((parentId>>16),(parentId & 0x0000ffff), BUILDING);
+			if (parentObj)
+			{
+				parent = parentObj->getWatchID();
+				if (parentObj->canBeCaptured())
+					parentObj->setFlag(OBJECT_FLAG_CAPTURABLE, true);
+			}
 
 			gosASSERT(parent != 0);
 		}
@@ -1106,9 +1115,13 @@ char* Building::getName (void)
 	if (customName[0])
 		return(customName);
 
-	if (((BuildingTypePtr)getObjectType())->buildingTypeName != -1)
+	long nameId = ((BuildingTypePtr)getObjectType())->buildingTypeName;
+	if (nameId != -1)
 	{
-		cLoadString(((BuildingTypePtr)getObjectType())->buildingTypeName, lastName, 254);
+		// as the hover label reads it: an id under the string range is an offset
+		if (nameId < IDS_MC2_STRING_START)
+			nameId += IDS_MC2_STRING_START;
+		cLoadString(nameId, lastName, 254);
 		return(lastName);
 	}
 

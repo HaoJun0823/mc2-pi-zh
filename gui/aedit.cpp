@@ -119,6 +119,11 @@ aEdit::~aEdit()
 
 void aEdit::update()
 {
+	// keeps a screen keyboard up (gos_touch): it goes when a focused field
+	// stops updating
+	if ( bFocus )
+		gos_TouchTextInputActive();
+
 	cursorTime += frameLength;
 	if ( cursorTime > .5 )
 	{
@@ -447,6 +452,14 @@ void aEdit::setFocus(bool bHasFocus)
 	bFocus = bHasFocus;
 	gos_KeyboardFlush();
 
+	// a touch screen's keyboard (gos_touch), for any field, IME or not; a
+	// screen keyboard (VR) keeps clear of the field
+	if ( bHasFocus && Environment.screenHeight > 0 )
+		gos_TouchTextInputField( (float)globalY() / Environment.screenHeight,
+			( globalY() + height() ) / Environment.screenHeight );
+	if ( bHasFocus || bFocusSave )
+		gos_TouchTextInput( bHasFocus );
+
 
 	if ( bAllowIME && bHasFocus )
 	{
@@ -733,6 +746,10 @@ int		aEdit::findChar(int nXPos)
 	int nLastPos,nNextPos,n;
 	nNextPos = nLastPos = 0;
 	n=0;
+
+	// an empty string's data can be null, and it has nothing to find in any case
+	if ( !text.Length() )
+		return 0;
 
 	unsigned char* pBegin = (unsigned char*)&text[0];
 	unsigned char* pCur = pBegin;

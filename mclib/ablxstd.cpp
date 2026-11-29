@@ -39,6 +39,7 @@ extern int              execLineNumber;
 extern char*			codeSegmentPtr;
 extern TokenCodeType	codeToken;
 extern StackItem*		stack;
+extern StackItemPtr		stackLimit;
 extern StackItemPtr		tos;
 extern StackItemPtr		stackFrameBasePtr;
 extern SymTableNodePtr	CurRoutineIdPtr;
@@ -150,10 +151,25 @@ char* ABLi_popCharPtr (void) {
 
 //---------------------------------------------------------------------------
 
+// Bytes in the variable the last ABLi_popIntegerPtr / ABLi_popRealPtr named:
+// a game function writing a list into it stops there.
+static long LastPointerSize = 0;
+
+long ABLi_lastPointerSize (void) {
+
+	return(LastPointerSize);
+}
+
+static void notePointerSize (SymTableNodePtr idPtr) {
+
+	LastPointerSize = (idPtr && idPtr->typePtr) ? idPtr->typePtr->size : 0;
+}
+
 int* ABLi_popIntegerPtr (void) {
 
 	getCodeToken();
 	SymTableNodePtr idPtr = getCodeSymTableNodePtr();
+	notePointerSize(idPtr);
 	execVariable(idPtr, USE_REFPARAM);
 	int* integerPtr = (int*)(&((StackItemPtr)tos->address)->integer);
 	pop();
@@ -167,6 +183,7 @@ float* ABLi_popRealPtr (void) {
 
 	getCodeToken();
 	SymTableNodePtr idPtr = getCodeSymTableNodePtr();
+	notePointerSize(idPtr);
 	execVariable(idPtr, USE_REFPARAM);
 	float* realPtr = (float*)(&((StackItemPtr)tos->address)->real);
 	pop();
@@ -186,6 +203,39 @@ char* ABLi_popBooleanPtr (void) {
 	pop();
 
 	return(charPtr);
+}
+
+//---------------------------------------------------------------------------
+
+// A command's callback pops its arguments and, if it is registered with a
+// result, leaves exactly one value (a push, or the last argument peeked and
+// poked). Several 2001 commands broke that (setobjectdamage, stopmusic and
+// setradio pushed nothing): each call took a slot too many, and a later
+// push landed in the running frame (wolfman-MC2X's reap3m02 lost a local
+// array's address). The stack is evened here and the command logged once.
+static void evenStackAfterCallback (long key, StackItemPtr tosBefore, const char* name) {
+
+	static bool reported[MAX_STANDARD_FUNCTIONS];
+	StackItemPtr expected = tosBefore + ((FunctionInfoTable[key].returnType == RETURN_TYPE_NONE) ? 0 : 1);
+	if (tos == expected)
+		return;
+	if (!reported[key]) {
+		reported[key] = true;
+		fprintf(stderr, "ABL: %s left the stack %ld item(s) off; evened%c", name ? name : "?", (long)(tos - expected), 10);
+	}
+	while (tos < expected)
+		pushInteger(0);	// a zero result, integer or real
+	if (tos > expected)
+		tos = expected;
+}
+
+//---------------------------------------------------------------------------
+
+bool ABLi_moreParams (void) {
+
+	// each pop leaves the token that ended its argument: a comma or the
+	// closing parenthesis
+	return(codeToken == TKN_COMMA);
 }
 
 //---------------------------------------------------------------------------
@@ -241,7 +291,7 @@ void ABLi_pushBoolean (bool value) {
 
 	StackItemPtr valuePtr = ++tos;
 
-	if (valuePtr >= &stack[MAXSIZE_STACK])
+	if (valuePtr >= stackLimit)
 		runtimeError(ABL_ERR_RUNTIME_STACK_OVERFLOW);
 	valuePtr->integer = value ? 1 : 0;
 }
@@ -252,7 +302,7 @@ void ABLi_pushInteger (int value) {
 
 	StackItemPtr valuePtr = ++tos;
 
-	if (valuePtr >= &stack[MAXSIZE_STACK])
+	if (valuePtr >= stackLimit)
 		runtimeError(ABL_ERR_RUNTIME_STACK_OVERFLOW);
 	valuePtr->integer = value;
 }
@@ -263,7 +313,7 @@ void ABLi_pushReal (float value) {
 
 	StackItemPtr valuePtr = ++tos;
 
-	if (valuePtr >= &stack[MAXSIZE_STACK])
+	if (valuePtr >= stackLimit)
 		runtimeError(ABL_ERR_RUNTIME_STACK_OVERFLOW);
 	valuePtr->real = value;
 }
@@ -274,7 +324,7 @@ void ABLi_pushChar (char value) {
 
 	StackItemPtr valuePtr = ++tos;
 
-	if (valuePtr >= &stack[MAXSIZE_STACK])
+	if (valuePtr >= stackLimit)
 		runtimeError(ABL_ERR_RUNTIME_STACK_OVERFLOW);
 	valuePtr->integer = value;
 }
@@ -554,6 +604,21 @@ void execStdPrint (void) {
 
 //***************************************************************************
 
+// As ABLi_popCharPtr, plus the size of the script's char array (0 when the
+// argument is not one), so a path longer than the array is cut to fit.
+static char* popCharArray (size_t& size) {
+
+	getCodeToken();
+	TypePtr typePtr = execExpression();
+	char* charPtr = (char*)tos->address;
+	pop();
+	size = 0;
+	if (typePtr && (typePtr->form == FRM_ARRAY) && (typePtr->info.array.elementTypePtr == CharTypePtr) &&
+		(typePtr->info.array.elementCount > 0))
+		size = (size_t)typePtr->info.array.elementCount;
+	return(charPtr);
+}
+
 TypePtr execStdConcat (void) {
 
 	//-------------------
@@ -562,17 +627,10 @@ TypePtr execStdConcat (void) {
 
 	//--------------------------
 	// Get destination string...
-	getCodeToken();
-	TypePtr destTypePtr = execExpression();
-	char* dest = (char*)tos->address;
-	pop();
-
 	// A script string is a char array of fixed size (often char[40]): clip the
 	// append to it rather than overrun the next variable.
-	size_t destSize = 0;
-	if (destTypePtr && (destTypePtr->form == FRM_ARRAY) && (destTypePtr->info.array.elementTypePtr == CharTypePtr) &&
-		(destTypePtr->info.array.elementCount > 0))
-		destSize = (size_t)destTypePtr->info.array.elementCount;
+	size_t destSize;
+	char* dest = popCharArray(destSize);
 
 	//----------------------
 	// Get item to append...
@@ -704,10 +762,11 @@ void execStdGetModule (void) {
 
 	//----------------------------------------------------------
 	// Return the handle of the current module being executed...
-	char* curBuffer = ABLi_popCharPtr();
-	char* fsmBuffer = ABLi_popCharPtr();
-	strcpy(curBuffer, CurModule->getFileName());
-	strcpy(fsmBuffer, CurFSM ? CurFSM->getFileName() : "none");
+	size_t curSize, fsmSize;
+	char* curBuffer = popCharArray(curSize);
+	char* fsmBuffer = popCharArray(fsmSize);
+	copyBounded(curBuffer, curSize, CurModule->getFileName());
+	copyBounded(fsmBuffer, fsmSize, CurFSM ? CurFSM->getFileName() : "none");
 	ABLi_pushInteger(CurModuleHandle);
 }
 
@@ -767,7 +826,7 @@ void execStdFatal (void) {
 		debugger->debugMode();
 		}
 	else {
-		sprintf(message, "ABL FATAL: [%d] %s", code, s);
+		snprintf(message,sizeof(message), "ABL FATAL: [%d] %s", code, s);
 		ABL_Fatal(0, s);
 	}
 }
@@ -814,7 +873,7 @@ void execStdAssert (void) {
 			debugger->debugMode();
 			}
 		else {
-			sprintf(message, "ABL ASSERT: [%d] %s", code, s);
+			snprintf(message,sizeof(message), "ABL ASSERT: [%d] %s", code, s);
 			ABL_Fatal(0, message);
 		}
 	}
@@ -896,7 +955,7 @@ void execStdSetState (void) {
 		SymTableNodePtr stateFunction = ModuleRegistry[CurFSM->getHandle()].stateHandles[stateHandle].state;
 		CurFSM->setPrevState(CurFSM->getState());
 		CurFSM->setState(stateFunction);
-		sprintf(SetStateDebugStr, "%s:%s, line %d", CurFSM->getFileName(), stateFunction->name, execLineNumber);
+		snprintf(SetStateDebugStr,sizeof(SetStateDebugStr), "%s:%s, line %d", CurFSM->getFileName(), stateFunction->name, execLineNumber);
 		NewStateSet = true;
 	}
 }
@@ -1012,6 +1071,7 @@ TypePtr execStandardRoutineCall (SymTableNodePtr routineIdPtr, bool skipOrder) {
 			if (FunctionInfoTable[key].numParams > 0)
 				getCodeToken();
 			SkipOrder = skipOrder;
+			StackItemPtr tosBefore = tos;
 			if (FunctionCallbackTable[key])
 				(*FunctionCallbackTable[key])();
 			else
@@ -1020,6 +1080,7 @@ TypePtr execStandardRoutineCall (SymTableNodePtr routineIdPtr, bool skipOrder) {
 				sprintf(err, " ABL: Undefined ABL RoutineKey %d in %s:%d", key, CurModule->getName(), execLineNumber);
 				ABL_Fatal(key,err);
 			}
+			evenStackAfterCallback(key, tosBefore, routineIdPtr->name);
 
 			getCodeToken();
 			switch (FunctionInfoTable[key].returnType) {

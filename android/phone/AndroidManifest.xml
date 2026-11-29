@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MechCommander 2 test build for Android phones and tablets: the Quest
+     build's app without VR (no OpenXR, no headset features), under its own
+     package name so both can be on one device. Built with
+     MC2_ANDROID_FLAVOUR=phone scripts/android/build.sh; see android/README.md
+     and planning/future-features/MOBILE.md. The activity class is the Quest
+     package's, so it is named in full. The on-screen keyboard goes over the
+     game (adjustNothing): resizing the window for it would squeeze the whole
+     interface into what is left. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.nicholasthorn.mc2.phone"
+    android:versionCode="1"
+    android:versionName="0.1-phone-test">
+
+    <uses-feature android:glEsVersion="0x00030001" android:required="true" />
+    <!-- not required yet: there are no touch controls, so a mouse or gamepad
+         plays (MOBILE.md phase 0), and devices without a touchscreen can too -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+
+    <!-- multiplayer -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- to hear a game announced on the local network: MC2Activity holds the lock -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- the tabletop through ARCore (MC2_AR_TABLE=1, AR-TABLETOP.md): the
+         camera, asked for at run time, and only then. Phones without ARCore
+         still install and play flat ("optional" below). -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
+    <!-- from ARCore's own manifest (android/deps/arcore-*): it looks for its
+         service and the Play Store -->
+    <queries>
+        <package android:name="com.google.ar.core" />
+        <package android:name="com.android.vending" />
+        <intent>
+            <action android:name="com.google.android.play.core.install.BIND_INSTALL_SERVICE" />
+        </intent>
+    </queries>
+
+    <application
+        android:label="MC2 phone test"
+        android:hasCode="true"
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <!-- lets simpleperf profile the test build from adb shell -->
+        <profileable android:shell="true" />
+        <!-- ARCore: not needed to play, and the oldest ARCore this SDK
+             (1.57) works with; its activity asks to install or update it -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
+        <meta-data android:name="com.google.ar.core.min_apk_version" android:value="262070000" />
+        <activity
+            android:name="com.google.ar.core.InstallActivity"
+            android:configChanges="keyboardHidden|orientation|screenSize"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Material.Light.Dialog.Alert" />
+        <activity
+            android:name="com.nicholasthorn.mc2.MC2Activity"
+            android:label="MC2 phone test"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:screenOrientation="sensorLandscape"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

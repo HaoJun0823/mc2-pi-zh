@@ -12,9 +12,14 @@
 #include"mclib.h"
 #endif
 
+#include"mc2xart.h"
+
 #ifndef MISSION_H
 #include"mission.h"
 #endif
+
+#include"warrior.h"
+#include"movemgr.h"
 
 #ifndef UNITDESG_H
 #include"unitdesg.h"
@@ -23,6 +28,7 @@
 #ifndef LOGISTICS_H
 #include"logistics.h"
 #endif
+#include"missionbegin.h"
 
 #ifndef GAMESOUND_H
 #include"gamesound.h"
@@ -79,6 +85,7 @@ extern CPrefs prefs;
 #include<gosfx/gosfxheaders.hpp>
 
 #include "platform_str.h"
+#include<utils/str_bounded.h>
 
 //------------------------------------------------------------------------------------------------------------
 // MechCmdr2 Global Instances of Things
@@ -106,6 +113,7 @@ bool justStartMission = FALSE;
 static long netHostPlayers = 0;		// -nethost <players>: multiplayer host, no network
 static unsigned short netListenPort = 0;	// -netlisten [port]: and clients may join it
 static char netJoinAddress[64] = "";	// -netjoin <address>[:port]: join a host's game
+static bool netUseLobby = false;	// -netlobby: by way of a lobby, the map being the host's choice
 static unsigned short netJoinPort = netsession::DEFAULT_PORT;
 static char netCallAddress[64] = "";	// -netcall <address>[:port]: the host dials a client that waits
 static unsigned short netCallPort = netsession::DEFAULT_PORT;
@@ -696,6 +704,46 @@ DWORD startTime;
 DWORD endTime;
 
 //---------------------------------------------------------------------------
+// GameOS's screen keyboard for a text field (gos_GetScreenKeyboard; the VR
+// headset has no other): GameOS takes the pointer's presses on it, the game
+// only draws it, over everything else. The font is never freed: a static
+// aFont would be destroyed after GameOS.
+static void drawScreenKeyboard()
+{
+	gosScreenKey panel;
+	gosScreenKey keys[64];
+	const int count = gos_GetScreenKeyboard( &panel, keys, 64 );
+	if ( !count )
+		return;
+	static aFont* font = NULL;
+	if ( !font )
+	{
+		font = new aFont;
+		font->init( IDS_MP_LANBROW_HEADER_FONT );
+	}
+	const float w = (float)Environment.screenWidth;
+	const float h = (float)Environment.screenHeight;
+	GUI_RECT rect;
+	rect.left = (long)(panel.x * w);
+	rect.top = (long)(panel.y * h);
+	rect.right = (long)((panel.x + panel.w) * w);
+	rect.bottom = (long)((panel.y + panel.h) * h);
+	drawRect( rect, 0xe0101418 );
+	drawEmptyRect( rect, 0xff808080, 0xff808080 );
+	for ( int i = 0; i < count; i++ )
+	{
+		rect.left = (long)(keys[i].x * w);
+		rect.top = (long)(keys[i].y * h);
+		rect.right = (long)((keys[i].x + keys[i].w) * w);
+		rect.bottom = (long)((keys[i].y + keys[i].h) * h);
+		const DWORD fill = keys[i].state == 2 ? 0xffa06000 : ( keys[i].state == 1 ? 0xff506070 : 0xff283038 );
+		drawRect( rect, fill );
+		drawEmptyRect( rect, 0xffc0c0c0, 0xffc0c0c0 );
+		font->render( keys[i].label, rect.left, rect.top, rect.right - rect.left,
+			rect.bottom - rect.top, 0xffffffff, 0, 3 );
+	}
+}
+
 void __stdcall UpdateRenderers()
 {
 	if (!SnifferMode)
@@ -755,6 +803,8 @@ void __stdcall UpdateRenderers()
 		// the interface's image in the headset stays as it is (gos_VRHudResting)
 		if (!gos_VRHudResting())
 		{
+			drawScreenKeyboard();
+
 			userInput->render();
 
 			DEBUGWINS_render();
@@ -849,6 +899,8 @@ Stuff::MemoryStream *effectStream = NULL;
 extern MidLevelRenderer::MLRClipper * theClipper;
 
 bool gameStarted = false;
+static bool takeResumeSave(char* name, size_t nameSize, char* loadPath, size_t pathSize);
+
 void __stdcall InitializeGameEngine()
 {
     // sebi WTF? do we ned to do it for InitDW?
@@ -1584,7 +1636,7 @@ void __stdcall InitializeGameEngine()
 		}
 		char path [256];
 		strcpy( path, "assets" PATH_SEPARATOR "graphics" PATH_SEPARATOR );
-		strcat( path, temp );	
+		appendBounded( path, temp );	
 	
 		gosFontHandle = gos_LoadFont(path);
 		FontHandle = gosFontHandle;
@@ -1625,7 +1677,9 @@ void __stdcall InitializeGameEngine()
 		Check_Object(gosFX::EffectLibrary::Instance);
 	
 		FullPathFileName effectsName;
-		effectsName.init(effectsPath,"mc2.fx","");
+		char effectsFile[128];	// or wolfman-MC2X's mc2x.fx
+		stockOrMC2XFileName(effectsPath, "mc2.fx", effectsFile, sizeof(effectsFile));
+		effectsName.init(effectsPath,effectsFile,"");
 	
 		File effectFile;
 		long result = effectFile.open(effectsName);
@@ -1714,7 +1768,13 @@ void __stdcall InitializeGameEngine()
 		movieSoundUseDirectSound(0);
 #endif
 
-		if (justStartMission)
+		// a campaign mission the system closed in the background (Android):
+		// started as -mission does, but not marked so, so that its end goes
+		// on to the campaign's results
+		char resumeLoad[1024];
+		const bool resuming = !justStartMission
+			&& takeResumeSave(missionName, sizeof(missionName), resumeLoad, sizeof(resumeLoad));
+		if (justStartMission || resuming)
 		{
 			logistics->setLogisticsState(log_STARTMISSIONFROMCMDLINE);
 			char commandersToLoad[MAX_MC_PLAYERS][3] = {{0, 0, 0}, {1, 1, 1}, {2, 0, 2}, {3, 3, 3}, {4, 4, 4}, {5, 5, 5}, {6, 6, 6}, {7, 7, 7}};
@@ -1722,31 +1782,46 @@ void __stdcall InitializeGameEngine()
 			{
 				MPlayer = new MultiPlayer;
 				MPlayer->setup();
-				if (netJoinAddress[0])
+				if (netUseLobby && netJoinAddress[0])
+					MPlayer->joinNetLobby((strcmp(netJoinAddress, "wait") == 0) ? NULL : netJoinAddress, netJoinPort, missionName, sizeof(missionName));
+				else if (netUseLobby)
+					MPlayer->hostNetLobby(netHostPlayers, netListenPort, missionName,
+						netCallAddress[0] ? netCallAddress : NULL, netCallPort);
+				else if (netJoinAddress[0])
 					MPlayer->joinNetGame((strcmp(netJoinAddress, "wait") == 0) ? NULL : netJoinAddress, netJoinPort, missionName);
 				else if (netListenPort || netCallAddress[0])
 					MPlayer->hostNetGame(netHostPlayers, netListenPort, missionName,
 						netCallAddress[0] ? netCallAddress : NULL, netCallPort);
 				else
 					MPlayer->startLocalHost(netHostPlayers);
-				MultiPlayTeamId = MPlayer->commanderID;
+				MultiPlayTeamId = MPlayer->playerInfo[MPlayer->commanderID].team;
 				MultiPlayCommanderId = MPlayer->commanderID;
-				long players = 0;
-				// a team per commander, and only as many as there are players
-				for (long i = 0; i < MAX_MC_PLAYERS; i++) {
-					if (MPlayer->playerInfo[i].commanderID > -1)
-						players++;
-					for (long j = 0; j < 3; j++)
-						commandersToLoad[i][j] = MPlayer->playerInfo[i].commanderID;
-				}
+				const long players = MPlayer->commandersForLoad(commandersToLoad);
 				mission->init(missionName, MISSION_LOAD_MP_QUICKSTART, 0, NULL, commandersToLoad, MultiPlayer::moversPerCommander(players));
 				MPlayer->waitForNetStart();
 			}
-			else
+			else {
+				if (netUseLobby)
+					Fatal(0, " -netlobby: needs -nethost or -netjoin ");
 				mission->init(missionName, MISSION_LOAD_SP_QUICKSTART, 0, NULL, commandersToLoad, 2);
+			}
 			eye->activate();
 			eye->update();
 			mission->start();
+			if (resuming)
+			{
+				// the chassis and variants the save's logistics data names,
+				// then the save over the mission, paused for the player
+				LogisticsData::instance->init();
+				mission->load(resumeLoad);
+				remove(resumeLoad);
+				// one step before the pause: a paused mission does not update
+				// the texture manager, so the loaded objects' textures would
+				// never be cached and the objects never drawn
+				mission->update();
+				if (mission->missionInterface && !mission->missionInterface->isPaused())
+					mission->missionInterface->togglePause();
+			}
 		}
 		else
 		{
@@ -1876,6 +1951,107 @@ void __stdcall InitializeGameEngine()
 
     // sebi WTF? do we ned to do it for InitDW?
 	//__asm pop esi;
+}
+
+//---------------------------------------------------------------------------
+// The resume save (Android): written when the app goes into the background
+// in a campaign mission and removed when it comes back, so it is only there
+// on a start after the system closed the app meanwhile. The mission's name
+// goes beside it: that mission starts, and the save is loaded over it, as
+// the pause menu's Load does.
+static void resumeFile(char* path, size_t size, const char* name)
+{
+	S_snprintf(path, size, "%s%s", savePath, name);
+}
+
+static void removeResumeSave()
+{
+	char path[1024];
+	resumeFile(path, sizeof(path), "resume.ims");
+	remove(path);
+	resumeFile(path, sizeof(path), "resume.txt");
+	remove(path);
+}
+
+// The save of a run the system closed, if there is one: its mission's name,
+// and the save moved to loadPath, so a load that fails is not tried again on
+// the next start. A save from another version of the game is dropped.
+static bool takeResumeSave(char* name, size_t nameSize, char* loadPath, size_t pathSize)
+{
+	char path[1024], txt[1024];
+	resumeFile(loadPath, pathSize, "resume.loading.ims");
+	remove(loadPath);
+	resumeFile(path, sizeof(path), "resume.ims");
+	resumeFile(txt, sizeof(txt), "resume.txt");
+	bool found = false;
+	FILE* f = fopen(txt, "rb");
+	if (f)
+	{
+		const size_t n = fread(name, 1, nameSize - 1, f);
+		name[n] = 0;
+		fclose(f);
+		found = n > 0 && rename(path, loadPath) == 0;
+	}
+	remove(txt);
+	remove(path);
+	if (!found)
+		return false;
+
+	char version[1024] = {0};
+	PacketFile file;
+	if (file.open(loadPath) == NO_ERR)
+	{
+		file.seekPacket(0);
+		if (file.getPacketSize() > 0 && file.getPacketSize() < (long)sizeof(version))
+			file.readPacket(0, (unsigned char*)version);
+		file.close();
+	}
+	if (strcmp(version, versionStamp) != 0)
+	{
+		printf("[RESUME] %s is from another version of the game: not loaded\n", loadPath);
+		remove(loadPath);
+		return false;
+	}
+	printf("[RESUME] resuming %s\n", name);
+	return true;
+}
+
+//---------------------------------------------------------------------------
+// The app is going into the background (Android: another app, the home
+// screen, a call), and the system may close it there. Pause a mission as
+// the pause key does, so it has not run on without the player when they
+// come back, and save a campaign mission for a start after a close. A
+// multiplayer game cannot pause.
+void __stdcall AppSuspending()
+{
+	if (!mission || !mission->isActive() || !mission->missionInterface || MPlayer)
+		return;
+	if (!mission->missionInterface->isPaused())
+		mission->missionInterface->togglePause();
+	// a campaign's mission only, as the pause menu's Save
+	if (!LogisticsData::instance || LogisticsData::instance->isSingleMission())
+		return;
+	char path[1024];
+	resumeFile(path, sizeof(path), "resume.ims");
+	mission->save(path);
+	if (!fileExists(path))
+		return;
+	resumeFile(path, sizeof(path), "resume.txt");
+	FILE* f = fopen(path, "wb");
+	if (f)
+	{
+		fputs(mission->getMissionFileName(), f);
+		fclose(f);
+	}
+	printf("[RESUME] saved %s\n", mission->getMissionFileName());
+	fflush(stdout);
+}
+
+// Back from the background without being closed: the game carries on, and
+// the resume save is out of date.
+void __stdcall AppResumed()
+{
+	removeResumeSave();
 }
 
 //---------------------------------------------------------------------------
@@ -2110,6 +2286,9 @@ long enoughCount = 0;
 bool DoneSniffing = false;
 void __stdcall DoGameLogic()
 {
+	if (PathManager)
+		PathManager->finishWorker();
+
 	if (!SnifferMode)
 	{
 	#ifdef LAB_ONLY		//Used for debugging LOS
@@ -2214,6 +2393,9 @@ void __stdcall DoGameLogic()
 			if (mission && (!optionsScreenWrapper || optionsScreenWrapper->isDone() ) )
 			{
 				long result = mission->update();
+				// the mission's last step leaves the paths: what follows takes it apart
+				if (PathManager && (result == mis_PLAYING))
+					PathManager->startWorker();
 				if (result == 9999) {
 					mission->destroy();
 					//delete mission;
@@ -2228,14 +2410,28 @@ void __stdcall DoGameLogic()
 				}
 				else if (MPlayer && MPlayer->isNetworked() && (result != mis_PLAYING))
 				{
-					// The results, then out: there is no lobby to go back to yet. Someone who
-					// left the game has no results, and nor does a game whose host has gone.
+					// The results, then on (Logistics::update). Someone who left the game has no
+					// results, and nor does a game whose host has gone: from a command line that
+					// is the end, and from the menu it goes back to it, saying who has gone.
 					printf("[NET] mission over, result %ld\n", result);
 					fflush(stdout);
 					if (aborted || MPlayer->hostLeft)
 					{
+						const bool hostGone = !aborted;
+						static char hostName[MAXLEN_PLAYER_NAME];
+						strncpy(hostName, MPlayer->playerInfo[0].name, MAXLEN_PLAYER_NAME - 1);
 						mission->destroy();
-						quitGame = true;
+						if (justStartMission)
+							quitGame = true;
+						else
+						{
+							mcTextureManager->flush(true);
+							MPlayer->closeSession();
+							aborted = true;		// what has Logistics::start end this MultiPlayer
+							logistics->start(log_SPLASH);
+							if (hostGone && logistics->getMissionBegin())
+								logistics->getMissionBegin()->beginSplash(hostName);
+						}
 					}
 					else
 					{
@@ -2578,15 +2774,15 @@ void ParseCommandLine(const char *command_line)
 				{
 					// They typed in a quote, keep reading argvs
 					// until you find the close quote
-					strcpy(missionName,&(argv[i][1]));
+					copyBounded(missionName,&(argv[i][1]));
 					bool scanName = true;
 					while (scanName && (i < n_args))
 					{
 						i++;
 						if (i < n_args)
 						{
-							strcat(missionName," ");
-							strcat(missionName,argv[i]);
+							appendBounded(missionName," ");
+							appendBounded(missionName,argv[i]);
 
 							if (strstr(argv[i],"\"") != NULL)
 							{
@@ -2604,7 +2800,7 @@ void ParseCommandLine(const char *command_line)
 					}
 				}
 				else
-					strcpy(missionName,argv[i]);
+					copyBounded(missionName,argv[i]);
 			}
 		}
 		else if (S_stricmp(argv[i],"-viewer") == 0)
@@ -2639,6 +2835,13 @@ void ParseCommandLine(const char *command_line)
 		{
 			if ((i + 1) < n_args)
 				netParseAddress(argv[++i], netJoinAddress, sizeof(netJoinAddress), netJoinPort);
+		}
+		else if (S_stricmp(argv[i],"-netlobby") == 0)
+		{
+			netUseLobby = true;
+			// a client has no -mission to say so: it hears the map from the host
+			justStartMission = true;
+			inViewMode = false;
 		}
 		else if (S_stricmp(argv[i],"-netcall") == 0)
 		{
@@ -2798,6 +3001,8 @@ void __stdcall GetGameOSEnvironment(const char* CommandLine )
 	Environment.InitializeGameEngine	= InitializeGameEngine;
 	Environment.DoGameLogic				= DoGameLogic;
 	Environment.TerminateGameEngine		= TerminateGameEngine;
+	Environment.AppSuspending			= AppSuspending;
+	Environment.AppResumed				= AppResumed;
 
 	Environment.Renderer				= 0;
 

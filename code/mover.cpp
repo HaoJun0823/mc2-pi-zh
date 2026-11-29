@@ -24,6 +24,8 @@
 #include"mover.h"
 #endif
 
+#include"movemgr.h"
+
 #ifndef MOVE_H
 #include"move.h"
 #endif
@@ -117,6 +119,7 @@
 #ifndef LOGISTICSPILOT_H
 #include"logisticspilot.h"
 #endif
+#include<utils/str_bounded.h>
 
 //--------
 // DEFINES
@@ -255,10 +258,13 @@ float Mover::recoverRange;
 float Mover::recoverTime;
 float Mover::recoverCost;
 float Mover::recoverAmount;
-long Mover::IndirectFireWeapons[20] = {-1,-1,-1,-1,-1,
+long Mover::IndirectFireWeapons[MAX_INDIRECT_FIRE_WEAPONS] = {-1,-1,-1,-1,-1,
 									   -1,-1,-1,-1,-1,  
 									   -1,-1,-1,-1,-1, 
-									   -1,-1,-1,-1,-1};
+									   -1,-1,-1,-1,-1,
+									   -1,-1,-1,-1,-1,
+									   -1,-1,-1,-1,-1,
+									   -1,-1};
 
 long Mover::AreaEffectWeapons[20] 	= {-1,-1,-1,-1,-1,
 									   -1,-1,-1,-1,-1,  
@@ -1874,7 +1880,7 @@ long Mover::loadGameSystem (FitIniFilePtr mechFile, float visualRange) {
 	result = mechFile->readIdFloat("RefitBayAmmoCost", Mover::refitCostArray[AMMO_REFIT_COST][REFIT_BAY]);
 	Assert(result == NO_ERR, 0, "Couldn't find RefitBayAmmoCost in Mover:General block in gamesys.fit");
 	
-	result = mechFile->readIdLongArray("IndirectFireWeaponComponentIndex",Mover::IndirectFireWeapons,20);
+	result = mechFile->readIdLongArray("IndirectFireWeaponComponentIndex",Mover::IndirectFireWeapons,MAX_INDIRECT_FIRE_WEAPONS);
 	Assert(result == NO_ERR, 0, "Couldn't find IndirectFireWeaponComponentIndex in Mover:General block in gamesys.fit");
 	
 	result = mechFile->readIdLongArray("AreaEffectWeaponComponentIndex",Mover::AreaEffectWeapons,20);
@@ -1981,9 +1987,16 @@ long Mover::loadGameSystem (FitIniFilePtr mechFile, float visualRange) {
 	if (result != NO_ERR)
 		DefaultAttackRadius = 275.0;
 
-	result = mechFile->readIdFloatArray("WarriorRankScale", WarriorRankScale, NUM_WARRIOR_RANKS);
+	// wolfman-MC2X's table has 6 entries (stock's 4, for 5 ranks: entries the
+	// file leaves out keep their default); the game uses the first 5
+	float rankScale[6] = { 0 };
+	for (long rank = 0; rank < NUM_WARRIOR_RANKS; rank++)
+		rankScale[rank] = WarriorRankScale[rank];
+	result = mechFile->readIdFloatArray("WarriorRankScale", rankScale, 6);
 	if (result != NO_ERR)
 		return(result);
+	for (long rank = 0; rank < NUM_WARRIOR_RANKS; rank++)
+		WarriorRankScale[rank] = rankScale[rank];
 
     // sebi: show me where are they used
     /*
@@ -2122,8 +2135,8 @@ long Mover::loadGameSystem (FitIniFilePtr mechFile, float visualRange) {
 		SensorSizeModifier[i][1] = sizeTable[i * 2 + 1];
 	}
 
-	long masterIDs[9];
-	result = mechFile->readIdLongArray("SensorMasterIDs", masterIDs, 9);
+	long masterIDs[10];	// wolfman-MC2X lists 10 (stock 9)
+	result = mechFile->readIdLongArray("SensorMasterIDs", masterIDs, 10);
 	if (result != NO_ERR)
 		return(result);
 	
@@ -2232,11 +2245,15 @@ void Mover::init (bool create) {
 	startDisabled = false;
 
 	pathLocks = true;
+	pathLocksReleased = false;
 	
 	damageRateTally = 0;
 	damageRateCheckTime = 1.0;
 	pilotCheckDamageTally = 0;
 	numBodyLocations = 0;
+	// every location and space, the unused ones too (a vehicle has fewer
+	// locations than a mech): CopyTo saves all of them
+	memset(body, 0, sizeof(body));
 	fieldedCV = 0;
 	numArmorLocations = 0;
 	attackRange = FIRERANGE_OPTIMAL;
@@ -2421,7 +2438,7 @@ void Mover::updateDebugWindow (GameDebugWindow* debugWindow) {
 	};
 
 	if (debugPage == 0) {
-		sprintf(s, "%s (%s %02ld)", getName(), getPilot()->getName(), getPilot()->getIndex());
+		snprintf(s,sizeof(s), "%s (%s %02ld)", getName(), getPilot()->getName(), getPilot()->getIndex());
 		debugWindow->print(s);
 		long gestID = -1;
 		if (getObjectClass() == BATTLEMECH)
@@ -2477,7 +2494,7 @@ void Mover::updateDebugWindow (GameDebugWindow* debugWindow) {
 			ModuleInfo brainInfo;
 			getPilot()->getBrain()->getInfo(&brainInfo);
 			debugWindow->print(" ");
-			sprintf(s, "brain: %s", brainInfo.name);
+			snprintf(s,sizeof(s), "brain: %s", brainInfo.name);
 			debugWindow->print(s);
 			//-----------------------------------------------------------------
 			// Skip the "data\missions\warriors" text when printing filename...
@@ -2517,7 +2534,7 @@ void Mover::updateDebugWindow (GameDebugWindow* debugWindow) {
 		}
 		}
 	else if (debugPage == 1) {
-		sprintf(s, "%s (%s %02ld)", getName(), getPilot()->getName(), getPilot()->getIndex());
+		snprintf(s,sizeof(s), "%s (%s %02ld)", getName(), getPilot()->getName(), getPilot()->getIndex());
 		debugWindow->print(s);
 		sprintf(s, "team: %ld, handle: %d, partID: %ld, rank: %d", getTeamId(), getHandle(), getPartId(), getPilot()->getRank());
 		debugWindow->print(s);
@@ -2545,10 +2562,10 @@ void Mover::updateDebugWindow (GameDebugWindow* debugWindow) {
 					sprintf(ss, " [%d]", moveOrders->globalPath[i].thruArea);
 				else
 					sprintf(ss, " %d", moveOrders->globalPath[i].thruArea);
-				strcat(s, ss);
+				appendBounded(s, ss);
 			}
 			if (lastIndex < moveOrders->numGlobalSteps)
-				strcat(s, " +");
+				appendBounded(s, " +");
 			debugWindow->print(s);
 		}
 		static const char* moveStateStr[NUM_MOVESTATES] = {
@@ -2614,7 +2631,7 @@ void Mover::updateDebugWindow (GameDebugWindow* debugWindow) {
 			"DAM",
 			"DEST"
 		};
-		sprintf(s, "%s (%s %02ld)", getName(), getPilot()->getName(), getPilot()->getIndex());
+		snprintf(s,sizeof(s), "%s (%s %02ld)", getName(), getPilot()->getName(), getPilot()->getIndex());
 		debugWindow->print(s);
 		sprintf(s, "team: %ld, partID: %ld, threat: %ld", getTeamId(), getPartId(), getThreatRating());
 		debugWindow->print(s);
@@ -3466,7 +3483,11 @@ bool Mover::hasWeaponNode (void)
 Stuff::Vector3D Mover::getLOSPosition (void)
 {
 	float jumpLowestNode = 0.0f;
-	if (appearance)
+	// the worker leaves the appearance to the frames being drawn: startWorker has
+	// just had this run for every mover, so the heights it set are still right
+	if (MovePathManager::onWorker())
+		jumpLowestNode = losJumpLowestNode;
+	else if (appearance)
 	{
 		bool oldInView = appearance->canBeSeen();
 		appearance->setInView(true);
@@ -3505,9 +3526,11 @@ Stuff::Vector3D Mover::getLOSPosition (void)
 		}
 
 		appearance->setInView(oldInView);
+		losJumpLowestNode = jumpLowestNode;
 	}
 
-	Stuff::Vector3D losPos = position;
+	const Stuff::Vector3D losBase = getLOSBasePosition();
+	Stuff::Vector3D losPos = losBase;
 	if (lowestWeaponNodeZ != -9999.9f)
 		losPos.z += lowestWeaponNodeZ;
 	else
@@ -3515,7 +3538,7 @@ Stuff::Vector3D Mover::getLOSPosition (void)
 
 	if (jumpLowestNode > 0.0f)
 	{
-		losPos = position;
+		losPos = losBase;
 		losPos.z += jumpLowestNode;
 	}
 
@@ -4308,9 +4331,9 @@ long Mover::calcGlobalPath (GlobalPathStep* globalPath, GameObjectPtr obj, Stuff
 		if (goalArea == -1) {
 			Stuff::Vector3D goalPos = obj->getPosition();
 			if (obj->isBuilding()) {
-				BuildingPtr building = (BuildingPtr)obj;
+				// virtual on GameObject: a turret also says isBuilding(), and is no Building
 				long goalRow = 0, goalCol = 0;
-				bool foundGoal = building->calcAdjacentAreaCell(moveLevel, -1, goalRow, goalCol);
+				bool foundGoal = obj->calcAdjacentAreaCell(moveLevel, -1, goalRow, goalCol);
 				if (foundGoal)
 					land->cellToWorld(goalRow, goalCol, goalPos);
 				else {
@@ -4828,10 +4851,6 @@ long Mover::calcMoveGoal (GameObjectPtr target,
 	//goalPos.z += target->getAppearRadius();		//Lets not look along the ground, shall we.
 												//Target probably has some altitude
 	if (hasWeaponNode()) {
-		Stuff::Vector3D curMoverPosition;
-		curMoverPosition = position;
-		long curMoverRow = cellPositionRow;
-		long curMoverCol = cellPositionCol;
 
 		startTime = GetCycles();
 		long i = 0;
@@ -4851,9 +4870,10 @@ long Mover::calcMoveGoal (GameObjectPtr target,
 				//start.x = (float)(mapCellUL[1] + curGoalCell[1]) * Terrain::worldUnitsPerCell + Terrain::worldUnitsPerCell / 2 - Terrain::worldUnitsMapSide / 2;
 				//start.y = (Terrain::worldUnitsMapSide / 2) - ((float)(mapCellUL[0] + curGoalCell[0]) * Terrain::worldUnitsPerCell) - Terrain::worldUnitsPerCell / 2;
 				start.z = land->getTerrainElevation(start)/* + 25.0f*/;		//For that matter, so do we!
-				position = start;
-				cellPositionRow = curGoalCell[0];
-				cellPositionCol = curGoalCell[1];
+				// would we see it from here? Only line of sight reads this: moving the
+				// unit itself would show, as frames draw while the path worker runs
+				losProbePosition = start;
+				losProbing = true;
 				__int64 lstartTime = GetCycles();
                 // sebi
 				//if (goalList[i][1] > -10000) {
@@ -4874,9 +4894,7 @@ long Mover::calcMoveGoal (GameObjectPtr target,
 		MCTimeCalcGoal5Update += (GetCycles() - startTime);
 #endif
 		ObjectManager->useMoverLineOfSightTable = true;
-		position = curMoverPosition;
-		cellPositionRow = curMoverRow;
-		cellPositionCol = curMoverCol;
+		losProbing = false;
 	}
 
 	GameMap->clearCellDebugs(2);
@@ -5277,6 +5295,9 @@ bool Mover::getAdjacentCellPathLocked (long level, long cellRow, long cellCol, l
 		return(false);
 	if (level > (NUM_MOVE_LEVELS - 1))
 		return(false);
+	// a mover on the map edge has neighbours off the map
+	if (!GameMap->inBounds(adjCellRow, adjCellCol))
+		return(false);
 	return(GameMap->getPathlock(level, adjCellRow, adjCellCol));
 }
 
@@ -5324,6 +5345,25 @@ long Mover::setPathRangeLock (bool set, long range) {
 	}
 
 	return(NO_ERR);
+}
+
+//---------------------------------------------------------------------------
+
+// Once, for a mover that will not lock again: a mech killed outright, which
+// goes straight to destroyed past the disabled branch that lets go of its
+// locks, or a unit withdrawn off the map, whose update returns early. Their
+// cell and the steps they had locked ahead stayed locked for the rest of the
+// mission, so a wreck on a bridge closed it. Once, as another mover may lock
+// the cell later; not through updatePathLock, which does nothing in a jump.
+void Mover::releasePathLocks (void)
+{
+	if (pathLocksReleased)
+		return;
+	pathLocksReleased = true;
+	if (!pathLocks)
+		return;
+	setPathRangeLock(false);
+	GameMap->setPathlock((moveLevel == 2), cellPositionRow, cellPositionCol, false);
 }
 
 //---------------------------------------------------------------------------
@@ -5689,7 +5729,7 @@ bool Mover::getWeaponIndirectFire (long weaponIndex)
 		return(false);
 
 	//--------------------------------------------------------------------
-	for (long i=0;i<20;i++)
+	for (long i=0;i<MAX_INDIRECT_FIRE_WEAPONS;i++)
 	{
 		if (IndirectFireWeapons[i] == inventory[weaponIndex].masterID)
 			return true;
@@ -7385,6 +7425,23 @@ void Mover::CopyTo (MoverData *data)
 	}
 
 	GameObject::CopyTo(dynamic_cast<GameObjectData *>(data));
+}
+
+//---------------------------------------------------------------------------
+// A save packet holds the saving run's vtable pointer in the mover's control
+// and dynamics, which are read into MoverData raw. Put this run's back before
+// they are used or destroyed, keeping the loaded fields: the pointer comes
+// first in a class without bases (GCC, Clang and MSVC).
+template <class T> static void restoreVtable (T& part)
+{
+	const T fresh;
+	memcpy((void*)&part, (const void*)&fresh, sizeof(void*));
+}
+
+void restoreLoadedVtables (MoverData* data)
+{
+	restoreVtable(data->control);
+	restoreVtable(data->dynamics);
 }
 
 //---------------------------------------------------------------------------

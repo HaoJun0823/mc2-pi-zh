@@ -10,6 +10,8 @@
 #include"mclib.h"
 #endif
 
+#include"mc2xart.h"
+
 #ifndef LINUX_BUILD
 #include"crtdbg.h"
 #endif
@@ -138,6 +140,9 @@ long cLoadString (HINSTANCE hInstance,  UINT uID, LPTSTR lpBuffer, int nBufferMa
 #include"netsession.h"
 #include"netrules.h"
 #include"netlan.h"
+#include"netlobby.h"
+#include"netforce.h"
+#include"benchdirector.h"
 
 #include<algorithm>
 #include<cctype>
@@ -156,6 +161,7 @@ extern bool quitGame;
 
 extern float loadProgress;
 extern bool aborted;
+extern bool justStartMission;
 
 //***************************************************************************
 
@@ -231,12 +237,12 @@ void ResetNetworking (void) {
 
 //-----------------------------------------------------------------------------
 
-static void netClose (void);
+static void netCloseAll (void);
 
 void ShutdownNetworking (void) {
 
 	// before the game's heap goes, which is where these came from
-	netClose();
+	netCloseAll();
 }
 
 //***************************************************************************
@@ -374,6 +380,11 @@ void MultiPlayer::init (void) {
 
 long MultiPlayer:: setup (void) {
 
+	// the only way there is to find a game so far
+	onLAN = true;
+	// each player gets the map's own units unless the host turns quickstart off on the parameters
+	// screen; a game from the command line has nobody at a screen to choose any
+	missionSettings.quickStart = true;
 	return(MPLAYER_NO_ERR);
 }
 
@@ -410,7 +421,36 @@ void MultiPlayer::initUpdateFrequencies() {
 static std::unique_ptr<gos_net::Transport> netTransport;
 static std::unique_ptr<netsession::Session> netSession;
 
+// The lobby behind the screens. MultiPlayer::update runs it each frame while it is open; the
+// command line's lobby (hostNetLobby, joinNetLobby) waits for its own end instead.
+static std::unique_ptr<netlobby::Lobby> netRules;	// on the host
+static bool netLobbyOpen = false;
+static bool netLoading = false;			// launched, and no game to update until waitForNetStart is done
+static uint32_t netLobbyMapHash = 0;	// of the map as this machine has it
+static std::string netLobbyMap;			// on a client: the map that hash is of
+static double netChoiceUntil = 0.0;		// on a client: its own choice stands this long, for the host to answer
+static uint32_t netSentRevision = 0;	// on the host: the state last sent
+static bool netStartBegun = false;		// this machine has said it has loaded
+static double netStartGiveUp = 0.0;
+// The units each player chose, in a game without quickstart: on the host, what it has heard while
+// it waits for them all. Once sent, both ends read them from netSession.
+static netwire::Force netForces[MAX_MC_PLAYERS];
+static bool netHaveForce[MAX_MC_PLAYERS] = {false};
+static bool netOwnForceChosen = false;	// this player has pressed Launch on the pilot screen
+static bool netOwnForceSent = false;
+static double netForcesGiveUp = 0.0;	// past this, nobody who has not chosen is waited for
+static_assert(netforce::LOGISTICS_UNITS == MAX_MULTIPLAYER_MECHS_IN_LOGISTICS, "the host checks what the mech bay allows");
+
 static void addWorldEvent (MultiPlayer* player, netwire::WorldEventType type, long a, long b, unsigned long value);
+
+static void netOpenSession (const char* flag) {
+
+	std::string error;
+	netTransport = gos_net::createGnsTransport(&error);
+	if (!netTransport)
+		Fatal(0, (std::string(" ") + flag + ": no network: " + error).c_str());
+	netSession.reset(new netsession::Session(*netTransport));
+}
 
 static void netClose (void) {
 
@@ -463,6 +503,46 @@ static uint32_t netHashFile (uint32_t hash, const char* path, unsigned long& tot
 	return((size > 0) ? netwire::hashBytes(hash, bytes.data(), size) : hash);
 }
 
+// What the mech bay buys from, read as LogisticsData::initComponents, initPilots and
+// initVariants read it (a change to how they find their files belongs here too): the
+// components, each pilot, and each mech's sheet. A game without quickstart makes everyone's
+// units from these (MultiPlayer::addNetForces).
+static uint32_t netHashLogisticsFiles (uint32_t hash, unsigned long& total) {
+
+	char path[1024];
+	MasterComponent::tableFileName(path, sizeof(path));
+	hash = netHashFile(hash, path, total);
+
+	LogisticsData::pilotListFileName(path, sizeof(path));
+	hash = netHashFile(hash, path, total);
+	File pilotList;
+	if (pilotList.open(path) == NO_ERR) {
+		BYTE pilotName[256];
+		while (pilotList.readLine(pilotName, sizeof(pilotName) - 1) >= 2) {	// readLine terminates past maxLength
+			snprintf(path, sizeof(path), "%s%s.fit", warriorPath, (const char*)pilotName);
+			hash = netHashFile(hash, path, total);
+		}
+		pilotList.close();
+	}
+
+	LogisticsData::inventoryFileName(path, sizeof(path));
+	hash = netHashFile(hash, path, total);
+	CSVFile objects;
+	if (objects.open(path) == NO_ERR) {
+		char kind[256];
+		char sheet[256];
+		for (long row = 1; objects.readString(row, 4, kind, 256) == NO_ERR; row++) {
+			if ((S_stricmp(kind, "MECH") != 0) || (objects.readString(row, 1, sheet, 256) != NO_ERR))
+				continue;
+			snprintf(path, sizeof(path), "%s%s.csv", objectPath, sheet);
+			S_strlwr(path);
+			hash = netHashFile(hash, path, total);
+		}
+		objects.close();
+	}
+	return(hash);
+}
+
 // What two machines must agree on to play a mission: the mission, the units and their weapons,
 // and the rules. So a mod, or another version of the data, is refused in the lobby, not found in play.
 static uint32_t netDataHash (const char* missionName) {
@@ -470,15 +550,39 @@ static uint32_t netDataHash (const char* missionName) {
 	uint32_t hash = netwire::HASH_START;
 	unsigned long total = 0;
 	FullPathFileName path;
-	path.init(missionPath, missionName, ".fit");
-	hash = netHashFile(hash, path, total);
+	// a lobby has no mission yet: each map is checked when it is chosen (netMapHash)
+	if (missionName) {
+		path.init(missionPath, missionName, ".fit");
+		hash = netHashFile(hash, path, total);
+		path.init(missionPath, missionName, ".pak");
+		hash = netHashFile(hash, path, total);
+	}
 	path.init(objectPath, "object2", ".pak");
 	hash = netHashFile(hash, path, total);
-	path.init(missionPath, "gamesys", ".fit");
+	char gameSystemName[128];
+	stockOrMC2XFileName(missionPath, "gamesys.fit", gameSystemName, sizeof(gameSystemName));
+	path.init(missionPath, gameSystemName, "");
 	hash = netHashFile(hash, path, total);
+	hash = netHashLogisticsFiles(hash, total);
 	printf("[NET] game data: %lu bytes, hash %08x\n", total, (unsigned)hash);
 	fflush(stdout);
 	return(hash);
+}
+
+// Its settings and its terrain and objects.
+static uint32_t netMapHash (const char* map, unsigned long& total) {
+
+	FullPathFileName path;
+	path.init(missionPath, map, ".fit");
+	const uint32_t hash = netHashFile(netwire::HASH_START, path, total);
+	path.init(missionPath, map, ".pak");
+	return(netHashFile(hash, path, total));
+}
+
+static uint32_t netMapHash (const char* map) {
+
+	unsigned long total = 0;
+	return(netMapHash(map, total));
 }
 
 //---------------------------------------------------------------------------
@@ -506,6 +610,7 @@ static void netReadMissionSettings (MultiPlayer* player, const char* missionName
 	player->missionSettings.timeLimit = -1.0f;
 	player->missionSettings.missionType = MISSION_TYPE_ELIMINATION;
 	player->missionSettings.maxPlayers = MAX_MC_PLAYERS;
+	player->missionSettings.maxTeams = MAX_MC_PLAYERS;
 	FullPathFileName path;
 	path.init(missionPath, missionName, ".fit");
 	FitIniFile file;
@@ -521,6 +626,9 @@ static void netReadMissionSettings (MultiPlayer* player, const char* missionName
 		unsigned long most = 0;
 		if ((file.readIdULong("MaximumNumberOfPlayers", most) == NO_ERR) && (most >= 1) && (most <= MAX_MC_PLAYERS))
 			player->missionSettings.maxPlayers = (char)most;
+		unsigned long teams = 0;
+		if ((file.readIdULong("MaximumNumberOfTeams", teams) == NO_ERR) && (teams >= 1) && (teams <= MAX_MC_PLAYERS))
+			player->missionSettings.maxTeams = (char)teams;
 		long points = 0;
 		if ((file.readIdLong("ResourcePoints", points) == NO_ERR) && (points >= 0))
 			player->missionSettings.resourcePoints = points;
@@ -578,17 +686,56 @@ static void netUpdateBeacon (void) {
 	netAnnounce.numPlayers = (uint8_t)(1 + netSession->connectedClients());
 	if (netAnnounce.numPlayers > netAnnounce.maxPlayers)
 		netAnnounce.numPlayers = netAnnounce.maxPlayers;
-	netAnnounce.inProgress = netSession->allJoined();
+	// (a lobby's end is for good: a place that comes free after it cannot be taken)
+	netAnnounce.inProgress = netSession->launched() || netSession->allJoined();
 	netBeacon.update(netAnnounce);
 }
 
-// The first game of this mission with room in it, on the version this build speaks.
+static void netStartBeacon (unsigned short port, long maxPlayers, const char* missionName, const char* gameName = NULL) {
+
+	netAnnounce.gamePort = port;
+	netAnnounce.instance = std::random_device{}();
+	netAnnounce.maxPlayers = (uint8_t)maxPlayers;
+	netAnnounce.map = missionName;
+	netAnnounce.name = (gameName ? std::string(gameName) : std::string(missionName) + " game").substr(0, netwire::MAX_NAME_LENGTH);
+	std::vector<uint8_t> trial;
+	if (!netwire::encode(netAnnounce, trial))
+		printf("[NET] not announcing on the local network: this mission's name cannot be sent\n");
+	else if (netBeacon.open())
+		printf("[NET] announcing on the local network\n");
+	else
+		printf("[NET] not announcing on the local network: its port is taken\n");
+	fflush(stdout);
+}
+
+// What the parameters screen shows as the host's address: this machine's for a host, else the
+// one joined. A host in WSL says in the log why nobody else will find it.
+static void netSetSessionAddress (MultiPlayer* player, const char* joined) {
+
+	std::string text;
+	if (joined)
+		text = joined;
+	else {
+		const uint32_t ip = gos_net::LanSocket::localAddress();
+		if (ip)
+			text = gos_net::LanSocket::addressText(ip);
+		printf("[NET] this machine's address on the network: %s\n", ip ? text.c_str() : "none");
+		if (gos_net::wslBehindNat())
+			printf("[NET] this is WSL with NAT networking: other machines can neither find this game nor reach this address; host on the other machine and join it by address (TCP/IP) from here, or turn on WSL's mirrored networking\n");
+		fflush(stdout);
+	}
+	strncpy(player->sessionIPAddress, text.c_str(), sizeof(player->sessionIPAddress) - 1);
+	player->sessionIPAddress[sizeof(player->sessionIPAddress) - 1] = 0;
+}
+
+// The first game of this mission with room in it, on the version this build speaks. With no
+// mission, the first with room in it of any: a lobby's client takes the map it finds.
 static bool netFindOnLan (const char* missionName, std::string& address, unsigned short& port) {
 
 	netlan::Browser browser;
 	if (!browser.open())
 		return(false);
-	printf("[NET] looking for %s on the local network\n", missionName);
+	printf("[NET] looking for %s on the local network\n", missionName ? missionName : "a game");
 	fflush(stdout);
 	std::vector<uint32_t> reported;
 	const double giveUp = netNow() + NET_WAIT_SECONDS;
@@ -599,7 +746,9 @@ static bool netFindOnLan (const char* missionName, std::string& address, unsigne
 			const char* skip = NULL;
 			if (game.protocol != netwire::PROTOCOL_VERSION)
 				skip = "another version of the game";
-			else if (S_stricmp(game.map.c_str(), missionName) != 0)
+			else if (game.lobby != (missionName == NULL))
+				skip = game.lobby ? "a lobby, and this is not looking for one" : "not a lobby, and this is looking for one";
+			else if (missionName && (S_stricmp(game.map.c_str(), missionName) != 0))
 				skip = "another mission";
 			else if (game.inProgress || (game.numPlayers >= game.maxPlayers))
 				skip = "full, or already playing";
@@ -627,11 +776,7 @@ static bool netFindOnLan (const char* missionName, std::string& address, unsigne
 
 void MultiPlayer::hostNetGame (long numPlayers, unsigned short port, const char* missionName, const char* dialAddress, unsigned short dialPort) {
 
-	std::string error;
-	netTransport = gos_net::createGnsTransport(&error);
-	if (!netTransport)
-		Fatal(0, (std::string(" -netlisten: no network: ") + error).c_str());
-	netSession.reset(new netsession::Session(*netTransport));
+	netOpenSession("-netlisten");
 	if (!netSession->host(port, (uint8_t)numPlayers, netDataHash(missionName)))
 		Fatal(port, " -netlisten: cannot listen on this port ");
 	startLocalHost(numPlayers);
@@ -643,22 +788,11 @@ void MultiPlayer::hostNetGame (long numPlayers, unsigned short port, const char*
 	initUpdateFrequencies();
 	printf("[NET] hosting %s on port %d for %ld players\n", missionName, (int)port, numPlayers);
 	fflush(stdout);
+	if (!dialAddress)
+		netSetSessionAddress(this, NULL);
 	// not one who dials: nobody could reach this end in any case
-	if (port && !dialAddress) {
-		netAnnounce.gamePort = port;
-		netAnnounce.instance = std::random_device{}();
-		netAnnounce.maxPlayers = (uint8_t)numPlayers;
-		netAnnounce.map = missionName;
-		netAnnounce.name = (std::string(missionName) + " game").substr(0, netwire::MAX_NAME_LENGTH);
-		std::vector<uint8_t> trial;
-		if (!netwire::encode(netAnnounce, trial))
-			printf("[NET] not announcing on the local network: this mission's name cannot be sent\n");
-		else if (netBeacon.open())
-			printf("[NET] announcing on the local network\n");
-		else
-			printf("[NET] not announcing on the local network: its port is taken\n");
-		fflush(stdout);
-	}
+	if (port && !dialAddress)
+		netStartBeacon(port, numPlayers, missionName);
 	// a client may not be listening yet, and a dial with nobody there gives up in about 10 s
 	double nextDial = 0.0;
 	const bool everyone = netWait([&]() {
@@ -676,13 +810,15 @@ void MultiPlayer::hostNetGame (long numPlayers, unsigned short port, const char*
 
 //---------------------------------------------------------------------------
 
+static void netFatalIfRefused (void) {
+
+	if (netSession->rejected() != netwire::RejectReason::None)
+		Fatal(0, (std::string(" -netjoin: refused: ") + netRejectName(netSession->rejected())).c_str());
+}
+
 void MultiPlayer::joinNetGame (const char* address, unsigned short port, const char* missionName) {
 
-	std::string error;
-	netTransport = gos_net::createGnsTransport(&error);
-	if (!netTransport)
-		Fatal(0, (std::string(" -netjoin: no network: ") + error).c_str());
-	netSession.reset(new netsession::Session(*netTransport));
+	netOpenSession("-netjoin");
 	const uint32_t hash = netDataHash(missionName);
 	std::string lanAddress;
 	if (address && (strcmp(address, "lan") == 0)) {
@@ -699,8 +835,7 @@ void MultiPlayer::joinNetGame (const char* address, unsigned short port, const c
 	});
 	if (!answered || netSession->hostLost())
 		Fatal(0, " -netjoin: no answer from the host ");
-	if (netSession->rejected() != netwire::RejectReason::None)
-		Fatal(0, (std::string(" -netjoin: refused: ") + netRejectName(netSession->rejected())).c_str());
+	netFatalIfRefused();
 	startLocalHost(netSession->numPlayers());
 	inSession = true;
 	netReadMissionSettings(this, missionName);
@@ -714,37 +849,799 @@ void MultiPlayer::joinNetGame (const char* address, unsigned short port, const c
 
 //---------------------------------------------------------------------------
 
-void MultiPlayer::waitForNetStart (void) {
+// What the wire checks is what these tables hold.
+static_assert(netwire::MAX_LOBBY_COLORS == MAX_COLORS, "a lobby's colour indexes MultiPlayer::colors");
+static_assert(netwire::MAX_PLAYERS == MAX_MC_PLAYERS, "a lobby's slot and commander index playerInfo");
+
+// The screens fill MultiPlayer::colors from their layout (MPPrefs::initColors). A lobby with no
+// screens has these, or every unit would be black whatever colour its player has.
+static void netFillColors (void) {
+
+	static const unsigned long colors[] = {0xFFC02020, 0xFF2040C0, 0xFF20A040, 0xFFC0A020, 0xFF8030A0, 0xFF20A0A0, 0xFFC06020, 0xFFA0A0A0};
+	const long count = sizeof(colors) / sizeof(colors[0]);
+	for (long i = 0; i < MAX_COLORS; i++)
+		MultiPlayer::colors[i] = (long)colors[i % count];
+}
+
+// A name as a message can carry it and the game can hold it.
+static std::string netCleanName (const char* text, const char* otherwise) {
+
+	std::string name;
+	for (const char* c = text; *c && (name.size() < MAXLEN_PLAYER_NAME - 1); c++)
+		if ((*c >= 0x20) && (*c <= 0x7E) && (*c != '%'))
+			name += *c;
+	return(name.empty() ? std::string(otherwise) : name);
+}
+
+static std::string netPlayerName (void) {
+
+	return(netCleanName(prefs.playerName[0], "Player"));
+}
+
+static uint16_t netLobbyFlags (const MissionSettings& settings) {
+
+	uint16_t flags = 0;
+	if (settings.airStrike) flags |= netwire::LOBBY_AIRSTRIKE;
+	if (settings.guardTower) flags |= netwire::LOBBY_GUARD_TOWER;
+	if (settings.repairVehicle) flags |= netwire::LOBBY_REPAIR_VEHICLE;
+	if (settings.recoveryTeam) flags |= netwire::LOBBY_RECOVERY_TEAM;
+	if (settings.sensorProbe) flags |= netwire::LOBBY_SENSOR_PROBE;
+	if (settings.scoutCopter) flags |= netwire::LOBBY_SCOUT_COPTER;
+	if (settings.mineLayer) flags |= netwire::LOBBY_MINELAYER;
+	if (settings.resourceBuilding) flags |= netwire::LOBBY_RESOURCE_BUILDINGS;
+	if (settings.resourceForMechs) flags |= netwire::LOBBY_RESOURCE_FOR_MECHS;
+	if (settings.unlimitedAmmo) flags |= netwire::LOBBY_UNLIMITED_AMMO;
+	if (settings.quickStart) flags |= netwire::LOBBY_QUICKSTART;
+	return(flags);
+}
+
+static void netApplyLobbySettings (MissionSettings& settings, const netwire::LobbyState& state) {
+
+	settings.timeLimit = (float)state.timeLimit;
+	settings.resourcePoints = state.resourcePoints;
+	settings.airStrike = (state.flags & netwire::LOBBY_AIRSTRIKE) != 0;
+	settings.guardTower = (state.flags & netwire::LOBBY_GUARD_TOWER) != 0;
+	settings.repairVehicle = (state.flags & netwire::LOBBY_REPAIR_VEHICLE) != 0;
+	settings.recoveryTeam = (state.flags & netwire::LOBBY_RECOVERY_TEAM) != 0;
+	settings.sensorProbe = (state.flags & netwire::LOBBY_SENSOR_PROBE) != 0;
+	settings.scoutCopter = (state.flags & netwire::LOBBY_SCOUT_COPTER) != 0;
+	settings.mineLayer = (state.flags & netwire::LOBBY_MINELAYER) != 0;
+	settings.resourceBuilding = (state.flags & netwire::LOBBY_RESOURCE_BUILDINGS) != 0;
+	settings.resourceForMechs = (state.flags & netwire::LOBBY_RESOURCE_FOR_MECHS) != 0;
+	settings.unlimitedAmmo = (state.flags & netwire::LOBBY_UNLIMITED_AMMO) != 0;
+	settings.quickStart = (state.flags & netwire::LOBBY_QUICKSTART) != 0;
+	settings.defaultCBills = state.cBills;
+	settings.dropWeight = state.dropWeight;
+}
+
+// What the lobby agreed, into what the game reads. Both ends get the same from the same state.
+static void netApplyLobby (MultiPlayer* player, const netwire::LobbyState& state, const netwire::LobbyLaunch& launch) {
+
+	netApplyLobbySettings(player->missionSettings, state);
+
+	// Teams from 0 with no gaps, as for commanders: Building::setTeamId clears any at or past numTeams.
+	long teamIndex[netwire::MAX_PLAYERS];
+	std::fill(teamIndex, teamIndex + netwire::MAX_PLAYERS, -1L);
+	for (const netwire::LobbyPlayer& lobbyPlayer : state.players)
+		if (launch.commanders[lobbyPlayer.slot] != netwire::NO_COMMANDER)
+			teamIndex[lobbyPlayer.team] = 0;
+	long numTeams = 0;
+	for (long team = 0; team < netwire::MAX_PLAYERS; team++)
+		if (teamIndex[team] == 0)
+			teamIndex[team] = numTeams++;
+	player->numTeams = numTeams;
+
+	for (const netwire::LobbyPlayer& lobbyPlayer : state.players) {
+		const uint8_t commander = launch.commanders[lobbyPlayer.slot];
+		if (commander == netwire::NO_COMMANDER)
+			continue;
+		MC2Player& info = player->playerInfo[commander];
+		strncpy(info.name, lobbyPlayer.name.c_str(), MAXLEN_PLAYER_NAME - 1);
+		info.name[MAXLEN_PLAYER_NAME - 1] = 0;
+		info.team = (char)teamIndex[lobbyPlayer.team];
+		info.teamSelected = info.team;
+		for (long i = 0; i < 3; i++)
+			info.baseColor[i] = (char)lobbyPlayer.baseColor;
+		info.stripeColor = (char)lobbyPlayer.stripeColor;
+		info.cBills = lobbyPlayer.cBills;
+		printf("[NETLOBBY] commander %d: %s, team %d, colours %d and %d, C-Bills %d\n", (int)commander, info.name, (int)info.team, (int)lobbyPlayer.baseColor, (int)lobbyPlayer.stripeColor, (int)lobbyPlayer.cBills);
+	}
+	printf("[NETLOBBY] map %s, %ld teams, time limit %d, resource points %d, flags %x, C-Bills %d, drop weight %d\n", state.map.c_str(), numTeams, (int)state.timeLimit, (int)state.resourcePoints, (unsigned)state.flags, (int)state.cBills, (int)state.dropWeight);
+	fflush(stdout);
+}
+
+//---------------------------------------------------------------------------
+
+static void netDrainLobbyEvents (netlobby::Lobby& lobby) {
+
+	netsession::LobbyEvent event;
+	while (netSession->nextLobbyEvent(event)) {
+		switch (event.type) {
+			case netsession::LobbyEventType::Joined:
+				lobby.addPlayer(event.commander, event.name);
+				break;
+			case netsession::LobbyEventType::Left:
+				lobby.removePlayer(event.commander);
+				break;
+			case netsession::LobbyEventType::Choice:
+				// a choice the rules refuse changes nothing, and the next state says so
+				lobby.applyChoice(event.commander, event.choice);
+				break;
+		}
+	}
+}
+
+//---------------------------------------------------------------------------
+
+void MultiPlayer::hostNetLobby (long maxPlayers, unsigned short port, const char* missionName, const char* dialAddress, unsigned short dialPort) {
+
+	if (!missionName || !missionName[0])
+		Fatal(0, " -netlobby: a host needs -mission ");
+	// now, not after everyone has joined: netHashFile takes a missing file for a difference
+	FullPathFileName ownMap;
+	ownMap.init(missionPath, missionName, ".fit");
+	File ownMapFile;
+	if (ownMapFile.open(ownMap) != NO_ERR)
+		Fatal(0, (std::string(" -netlobby: this machine has no map called ") + missionName + " ").c_str());
+	ownMapFile.close();
+	// who it dials is one client, who then stays
+	if (dialAddress && (maxPlayers > 2))
+		Fatal(maxPlayers, " -netcall: calls one client, so a lobby of two players ");
+	netOpenSession("-netlobby");
+	// one who dials need not listen too, as for a game with no lobby
+	if (!port && !dialAddress)
+		port = netsession::DEFAULT_PORT;
+	if (!netSession->hostLobby(port, (uint8_t)maxPlayers, netDataHash(NULL)))
+		Fatal(port, " -netlobby: cannot listen on this port ");
+	netReadMissionSettings(this, missionName);
+	if (maxPlayers > missionSettings.maxPlayers)
+		Fatal(missionSettings.maxPlayers, " -nethost: more players than this map takes ");
+
+	netlobby::Lobby lobby((uint8_t)maxPlayers);
+	if (!lobby.addPlayer(0, netPlayerName()))
+		Fatal(0, " -netlobby: cannot add the host ");
+	if (!lobby.setMap(missionName, netMapHash(missionName), (uint8_t)missionSettings.maxTeams))
+		Fatal(0, " -netlobby: this map's name cannot be sent ");
+	// anything under nothing is no time limit, in a map's own data too
+	const int32_t timeLimit = (missionSettings.timeLimit < 0.0f) ? netwire::NO_TIME_LIMIT : (int32_t)missionSettings.timeLimit;
+	if (!lobby.setSettings(timeLimit, (int32_t)missionSettings.resourcePoints, netLobbyFlags(missionSettings)))
+		Fatal(0, " -netlobby: this map's settings cannot be sent ");
+	netFillColors();
+	printf("[NET] lobby for %s on port %d, for %ld players\n", missionName, (int)port, maxPlayers);
+	fflush(stdout);
+	if (!dialAddress)
+		netSetSessionAddress(this, NULL);
+	// not one who dials: nobody could reach this end in any case
+	netAnnounce.lobby = true;
+	if (port && !dialAddress)
+		netStartBeacon(port, maxPlayers, missionName);
+
+	uint32_t sentRevision = lobby.state().revision - 1;
+	double nextDial = 0.0;
+	const bool everyone = netWait([&]() {
+		// A client may not be listening yet, and a dial with nobody there gives up in about 10 s.
+		// One that has answered stays: it hangs up on any other call.
+		if (dialAddress && (netSession->connectedClients() == 0) && (netNow() >= nextDial)) {
+			nextDial = netNow() + 15.0;
+			if (!netSession->dialClient(dialAddress, dialPort))
+				Fatal(0, " -netcall: needs an IP address ");
+		}
+		netDrainLobbyEvents(lobby);
+		if (lobby.state().revision != sentRevision) {
+			sentRevision = lobby.state().revision;
+			if (!netSession->sendLobbyState(lobby.state())) {
+				printf("[NET] the lobby's state did not reach everyone\n");
+				fflush(stdout);
+			}
+		}
+		netUpdateBeacon();
+		return (lobby.state().players.size() == (size_t)maxPlayers) && lobby.canStart();
+	});
+	if (!everyone)
+		Fatal(0, " -netlobby: not everyone joined and was ready in time ");
+
+	netwire::LobbyLaunch launch;
+	launch.numPlayers = lobby.commanders(launch.commanders);
+	if (!netSession->launch(launch))
+		Fatal(0, " -netlobby: could not launch ");
+	startLocalHost(launch.numPlayers);
+	inSession = true;
+	netApplyLobby(this, lobby.state(), launch);
+	initUpdateFrequencies();
+}
+
+//---------------------------------------------------------------------------
+
+void MultiPlayer::joinNetLobby (const char* address, unsigned short port, char* missionName, size_t missionNameSize) {
+
+	netOpenSession("-netjoin");
+	std::string lanAddress;
+	if (address && (strcmp(address, "lan") == 0)) {
+		if (!netFindOnLan(NULL, lanAddress, port))
+			Fatal(0, " -netjoin lan: no game found on the local network ");
+		address = lanAddress.c_str();
+	}
+	const uint32_t hash = netDataHash(NULL);
+	const std::string name = netPlayerName();
+	if (address ? !netSession->join(address, port, hash, name) : !netSession->joinWaiting(port, hash, name))
+		Fatal(0, address ? " -netjoin: needs an IP address " : " -netjoin wait: cannot listen on this port ");
+	printf("[NET] joining a lobby at %s port %d\n", address ? address : "whoever calls", (int)port);
+	fflush(stdout);
+
+	uint32_t answeredRevision = 0;
+	bool answeredAny = false;
+	std::string hashedMap;
+	uint32_t mapHash = 0;
+	const bool over = netWait([&]() {
+		if (netSession->launched() || netSession->hostLost() || (netSession->rejected() != netwire::RejectReason::None))
+			return true;
+		if (!netSession->hasLobbyState())
+			return false;
+		const netwire::LobbyState& state = netSession->lobbyState();
+		if (answeredAny && (state.revision == answeredRevision))
+			return false;
+		answeredAny = true;
+		answeredRevision = state.revision;
+		if (state.map != hashedMap) {
+			hashedMap = state.map;
+			mapHash = state.map.empty() ? 0 : netMapHash(state.map.c_str());
+			// the host would never take this one's ready, and neither would know why
+			if (!state.map.empty() && (mapHash != state.mapHash))
+				Fatal(0, (std::string(" -netjoin: this machine has no copy of ") + state.map + ", or another version of it ").c_str());
+		}
+		// as soon as it can be: this is the lobby with nobody at the screen
+		for (const netwire::LobbyPlayer& me : state.players)
+			if ((me.slot == netSession->commander()) && !me.ready) {
+				netwire::LobbyChoice choice;
+				choice.revision = state.revision;
+				choice.team = me.team;
+				choice.baseColor = me.baseColor;
+				choice.stripeColor = me.stripeColor;
+				choice.ready = true;
+				choice.mapHash = mapHash;
+				netSession->sendLobbyChoice(choice);
+			}
+		return false;
+	});
+	if (!over || netSession->hostLost())
+		Fatal(0, " -netjoin: the host went away, or never launched ");
+	netFatalIfRefused();
+
+	const netwire::LobbyState& state = netSession->lobbyState();
+	if (state.map.size() >= missionNameSize)
+		Fatal(0, " -netjoin: the map's name is too long ");
+	strcpy(missionName, state.map.c_str());
+	netFillColors();
+	startLocalHost(netSession->numPlayers());
+	inSession = true;
+	netReadMissionSettings(this, missionName);
+	netApplyLobby(this, state, netSession->lobbyLaunch());
+	iAmHost = false;
+	commanderID = netSession->commander();
+	initUpdateFrequencies();
+	printf("[NET] launched as commander %ld of %d, on %s\n", commanderID, (int)netSession->numPlayers(), missionName);
+	fflush(stdout);
+}
+
+//---------------------------------------------------------------------------
+// The lobby behind the screens.
+//---------------------------------------------------------------------------
+
+// Everyone in the lobby, where the screens read them. A slot is a commander until the launch.
+static void netShowLobbyPlayers (MultiPlayer* player, const netwire::LobbyState& state) {
+
+	bool here[MAX_MC_PLAYERS] = {false};
+	for (const netwire::LobbyPlayer& lobbyPlayer : state.players) {
+		if (lobbyPlayer.slot >= MAX_MC_PLAYERS)
+			continue;
+		here[lobbyPlayer.slot] = true;
+		MC2Player& info = player->playerInfo[lobbyPlayer.slot];
+		info.commanderID = (char)lobbyPlayer.slot;
+		// what each player has to spend (LogisticsMissionInfo::setMultiplayer): the host's to
+		// set, so never held back below, where the host's own place waits on its own clicks
+		info.cBills = lobbyPlayer.cBills;
+		// what was just clicked is not undone while the host answers
+		if ((lobbyPlayer.slot == player->commanderID) && (netNow() < netChoiceUntil))
+			continue;
+		strncpy(info.name, lobbyPlayer.name.c_str(), MAXLEN_PLAYER_NAME - 1);
+		info.name[MAXLEN_PLAYER_NAME - 1] = 0;
+		info.team = (char)lobbyPlayer.team;
+		info.teamSelected = info.team;
+		for (long i = 0; i < 3; i++)
+			info.baseColor[i] = (char)lobbyPlayer.baseColor;
+		info.stripeColor = (char)lobbyPlayer.stripeColor;
+		info.ready = lobbyPlayer.ready;
+	}
+	for (long i = 0; i < MAX_MC_PLAYERS; i++)
+		if (!here[i])
+			player->playerInfo[i].commanderID = -1;
+}
+
+// What a client's screens show of the map the host chose, from its own copy of the map. The
+// rest of the settings come from the host.
+static void netReadLobbyMap (MultiPlayer* player, const char* map) {
+
+	MissionSettings& settings = player->missionSettings;
+	netReadMissionSettings(player, map);
+	settings.mapGuid = MPParameterScreen::getGUIDFromFile(map);
+	FullPathFileName path;
+	path.init(missionPath, map, ".fit");
+	FitIniFile file;
+	if ((file.open(path) != NO_ERR) || (file.seekBlock("MissionSettings") != NO_ERR))
+		return;
+	bool useResource = false;
+	if ((file.readIdBoolean("MissionNameUseResourceString", useResource) == NO_ERR) && useResource) {
+		unsigned long resource = 0;
+		if (file.readIdULong("MissionNameResourceStringID", resource) == NO_ERR)
+			cLoadString(resource, settings.name, MAXLEN_MAP_DESC - 1);
+	}
+	else
+		file.readIdString("MissionName", settings.name, MAXLEN_MAP_DESC - 1);
+	float weight = 0.0f;
+	if (file.readIdFloat("DropWeightLimit", weight) == NO_ERR)
+		settings.dropWeight = (long)weight;
+}
+
+// From the lobby to the mission's loading, the same on every machine.
+static void netLobbyLaunched (MultiPlayer* player, const netwire::LobbyState& state, const netwire::LobbyLaunch& launch) {
+
+	player->startLocalHost(launch.numPlayers);
+	player->inSession = true;
+	netApplyLobby(player, state, launch);
+	player->initUpdateFrequencies();
+	netLobbyOpen = false;
+	netLoading = true;
+	netRules.reset();
+	for (long i = 0; i < MAX_MC_PLAYERS; i++) {
+		netForces[i] = netwire::Force();
+		netHaveForce[i] = false;
+	}
+	netOwnForceChosen = false;
+	netOwnForceSent = false;
+}
+
+static void netLobbyTickHost (MultiPlayer* player) {
+
+	netDrainLobbyEvents(*netRules);
+	const MissionSettings& settings = player->missionSettings;
+	if (netRules->state().map != settings.map) {
+		const uint32_t hash = settings.map[0] ? netMapHash(settings.map) : 0;
+		if (netRules->setMap(settings.map, hash, (uint8_t)settings.maxTeams)) {
+			netLobbyMapHash = hash;
+			netAnnounce.map = settings.map;
+		}
+		else {
+			// not to try again each frame: the screen shows no map, and the host picks another
+			printf("[NET] the name of map %s cannot be sent\n", settings.map);
+			fflush(stdout);
+			player->missionSettings.map[0] = 0;
+			player->missionSettings.name[0] = 0;
+		}
+	}
+	// anything under nothing is no time limit, in a map's own data too
+	const int32_t timeLimit = (settings.timeLimit < 0.0f) ? netwire::NO_TIME_LIMIT : (int32_t)settings.timeLimit;
+	const int32_t points = (int32_t)settings.resourcePoints;
+	const uint16_t flags = netLobbyFlags(settings);
+	const int32_t cBills = (settings.defaultCBills > 0) ? (int32_t)settings.defaultCBills : 0;
+	const int32_t dropWeight = (settings.dropWeight > 0) ? (int32_t)settings.dropWeight : 0;
+	const netwire::LobbyState& state = netRules->state();
+	if ((state.timeLimit != timeLimit) || (state.resourcePoints != points) || (state.flags != flags)
+		|| (state.cBills != cBills) || (state.dropWeight != dropWeight))
+		netRules->setSettings(timeLimit, points, flags, cBills, dropWeight);
+	// what the host's own place shows: starting is its say
+	const netwire::LobbyPlayer* me = netRules->player(0);
+	if (me && !me->ready && settings.map[0]) {
+		netwire::LobbyChoice choice;
+		choice.revision = state.revision;
+		choice.team = me->team;
+		choice.baseColor = me->baseColor;
+		choice.stripeColor = me->stripeColor;
+		choice.ready = true;
+		choice.mapHash = netLobbyMapHash;
+		netRules->applyChoice(0, choice);
+	}
+	if (state.revision != netSentRevision) {
+		netSentRevision = state.revision;
+		netSession->sendLobbyState(state);
+	}
+	netUpdateBeacon();
+	netShowLobbyPlayers(player, state);
+}
+
+static void netLobbyTickClient (MultiPlayer* player) {
+
+	if (netSession->hostLost() || (netSession->rejected() != netwire::RejectReason::None)) {
+		printf("[NET] the host has gone from the lobby\n");
+		fflush(stdout);
+		// which takes the screens back to the main menu (MissionBegin::update)
+		player->hostLeft = true;
+		netLobbyOpen = false;
+		return;
+	}
+	if (!netSession->hasLobbyState())
+		return;
+	const netwire::LobbyState& state = netSession->lobbyState();
+	if (netSession->launched()) {
+		netReadMissionSettings(player, state.map.c_str());
+		netLobbyLaunched(player, state, netSession->lobbyLaunch());
+		player->iAmHost = false;
+		player->commanderID = netSession->commander();
+		player->startLoading = true;
+		printf("[NET] launched as commander %ld of %d, on %s\n", player->commanderID, (int)netSession->numPlayers(), state.map.c_str());
+		fflush(stdout);
+		return;
+	}
+	if (state.map != netLobbyMap) {
+		netLobbyMap = state.map;
+		netLobbyMapHash = state.map.empty() ? 0 : netMapHash(state.map.c_str());
+		if (state.map.empty()) {
+			player->missionSettings.map[0] = 0;
+			player->missionSettings.name[0] = 0;
+		}
+		else
+			netReadLobbyMap(player, state.map.c_str());
+		if (!state.map.empty() && (netLobbyMapHash != state.mapHash)) {
+			printf("[NET] this machine has no copy of %s, or another version of it\n", state.map.c_str());
+			fflush(stdout);
+			// what the parameters screen compares with its own copy: it says so, and turns Ready off
+			player->missionSettings.mapGuid.Data1 ^= 1;
+		}
+	}
+	netApplyLobbySettings(player->missionSettings, state);
+	netShowLobbyPlayers(player, state);
+}
+
+//---------------------------------------------------------------------------
+
+bool MultiPlayer::launchNetLobby (void) {
+
+	if (!netLobbyOpen || !netRules || !netSession)
+		return(false);
+	netSession->update();
+	netLobbyTickHost(this);
+	std::string why;
+	if (!netRules->canStart(&why)) {
+		printf("[NET] no launch: %s\n", why.c_str());
+		fflush(stdout);
+		return(false);
+	}
+	netwire::LobbyLaunch launch;
+	launch.numPlayers = netRules->commanders(launch.commanders);
+	if (!netSession->launch(launch))
+		return(false);
+	const netwire::LobbyState state = netRules->state();
+	netLobbyLaunched(this, state, launch);
+	return(true);
+}
+
+//---------------------------------------------------------------------------
+
+long MultiPlayer::commandersForLoad (char commandersToLoad[MAX_MC_PLAYERS][3]) {
+
+	long players = 0;
+	for (long i = 0; i < MAX_MC_PLAYERS; i++) {
+		if (playerInfo[i].commanderID > -1)
+			players++;
+		for (long j = 0; j < 3; j++)
+			commandersToLoad[i][j] = playerInfo[i].commanderID;
+		commandersToLoad[i][1] = playerInfo[i].team;
+	}
+	return(players);
+}
+
+//---------------------------------------------------------------------------
+// The units each player chose, in a game without quickstart.
+//---------------------------------------------------------------------------
+
+static bool netFindPilot (const std::string& file, LogisticsPilot** found = NULL) {
+
+	LogisticsPilot* pilots[256];
+	long count = 256;
+	if (!LogisticsData::instance || (LogisticsData::instance->getPilots(pilots, count) != 0))
+		return(false);
+	for (long i = 0; i < count; i++)
+		if (S_stricmp(pilots[i]->getFileName(), file.c_str()) == 0) {
+			if (found)
+				*found = pilots[i];
+			return(true);
+		}
+	return(false);
+}
+
+static LogisticsVariant* netFindVariant (const netwire::ForceUnit& unit) {
+
+	return(LogisticsData::instance ? LogisticsData::instance->getDesignerVariant(unit.chassis.c_str(), unit.variant) : NULL);
+}
+
+static netforce::UnitFacts netUnitFacts (const netwire::ForceUnit& unit) {
+
+	netforce::UnitFacts facts;
+	LogisticsVariant* variant = netFindVariant(unit);
+	if (variant) {
+		facts.known = true;	// netFindVariant finds designer variants only
+		facts.cost = variant->getCost();
+		facts.tons = (int32_t)variant->getMaxWeight();
+	}
+	return(facts);
+}
+
+// This machine's force, from the mech bay: the mechs with a pilot, as the 2001 code took them.
+static netwire::Force netOwnForce (long commander) {
+
+	netwire::Force force;
+	force.commander = (uint8_t)commander;
+	EList< LogisticsMech*, LogisticsMech* > list;
+	LogisticsData::instance->getForceGroup(list);
+	for (EList< LogisticsMech*, LogisticsMech* >::EIterator iter = list.Begin(); !iter.IsDone(); iter++) {
+		if (!(*iter)->getPilot() || (force.units.size() == netwire::MAX_FORCE_UNITS))
+			continue;
+		netwire::ForceUnit unit;
+		unit.chassis = (const char*)(*iter)->getFileName();
+		unit.variant = (uint8_t)(*iter)->getVariant()->getFileID();
+		unit.pilot = (const char*)(*iter)->getPilot()->getFileName();
+		// a name a message cannot carry would leave the whole force unsent, and everyone waiting
+		netwire::Force trial;
+		trial.units.push_back(unit);
+		std::vector<uint8_t> out;
+		if (!netwire::encode(trial, out)) {
+			printf("[NETFORCE] leaving out %s: its name cannot be sent\n", unit.chassis.c_str());
+			continue;
+		}
+		force.units.push_back(unit);
+	}
+	return(force);
+}
+
+static void netLogForce (const char* what, const netwire::Force& force) {
+
+	printf("[NETFORCE] %s commander %d: %d units", what, (int)force.commander, (int)force.units.size());
+	for (const netwire::ForceUnit& unit : force.units)
+		printf(", %s %d %s", unit.chassis.c_str(), (int)unit.variant, unit.pilot.c_str());
+	printf("\n");
+	fflush(stdout);
+}
+
+// Said once, as the player launches from the pilot screen.
+static void netSendOwnForce (MultiPlayer* player) {
+
+	if (!netSession || netOwnForceSent || player->missionSettings.quickStart)
+		return;
+	if (!netOwnForceChosen) {
+		netOwnForceChosen = true;
+		netForcesGiveUp = netNow() + NET_WAIT_SECONDS;
+	}
+	const netwire::Force force = netOwnForce(player->commanderID);
+	if (player->isHost()) {
+		netForces[force.commander] = force;
+		netHaveForce[force.commander] = true;
+		netOwnForceSent = true;
+	}
+	else
+		netOwnForceSent = netSession->sendForce(force);
+	// one that could not go yet is tried again each frame (MultiPlayer::playersReadyToLoad)
+	if (netOwnForceSent)
+		netLogForce("chose, for", force);
+}
+
+// True once every player's units are known here: on the host, when it has heard from everyone
+// still in the game and sent the lot; on a client, when it has had the lot.
+static bool netForcesReady (MultiPlayer* player) {
+
+	netSession->update();
+	const long players = netSession->numPlayers();
+	if (!player->isHost()) {
+		if (netSession->hostLost() || (netSession->rejected() != netwire::RejectReason::None)) {
+			printf("[NET] the host has gone\n");
+			fflush(stdout);
+			player->hostLeft = true;
+			return(false);
+		}
+		for (long i = 0; i < players; i++)
+			if (!netSession->hasForce((uint8_t)i)) {
+				// the host gives up on others before this, so a host that has not said by now never will
+				if (netNow() > netForcesGiveUp + NET_WAIT_SECONDS) {
+					printf("[NET] the host never sent everyone's units\n");
+					fflush(stdout);
+					player->hostLeft = true;
+				}
+				return(false);
+			}
+		return(true);
+	}
+	// the host's own goes out last of all, with everyone's
+	if (netSession->hasForce(0))
+		return(true);
+
+	netforce::Rules rules;
+	rules.maxUnits = netforce::unitsPerPlayer((int)players);
+	rules.dropWeight = (int32_t)player->missionSettings.dropWeight;
+	netwire::Force force;
+	while (netSession->nextForce(force)) {
+		// what the host gave that player (netApplyLobby); the session has checked the commander
+		rules.cBills = (int32_t)player->playerInfo[force.commander].cBills;
+		std::string why;
+		if (!netforce::check(force, rules, netUnitFacts, [](const std::string& pilot) { return netFindPilot(pilot); }, &why)) {
+			// what the mech bay would not have given: the units of a cheat, or of other data
+			printf("[NETFORCE] commander %d sent units this game does not allow (%s): it has none\n", (int)force.commander, why.c_str());
+			force.units.clear();
+		}
+		netLogForce("took, from", force);
+		netForces[force.commander] = force;
+		netHaveForce[force.commander] = true;
+	}
+	// The host cannot leave the pilot screen once it has launched, so someone who never does is
+	// not waited for past a while: they play with none, as someone who has gone.
+	const bool givingUp = (netNow() > netForcesGiveUp);
+	for (long i = 0; i < players; i++)
+		if (!netHaveForce[i] && netSession->clientConnected((uint8_t)i)) {
+			if (!givingUp)
+				return(false);
+			printf("[NETFORCE] commander %ld never chose its units: it has none\n", i);
+		}
+	// whoever has gone has none (netForces holds an empty one for them, from the launch)
+	for (long i = 0; i < players; i++) {
+		netForces[i].commander = (uint8_t)i;
+		netSession->sendForce(netForces[i]);
+	}
+	printf("[NETFORCE] everyone's units sent\n");
+	fflush(stdout);
+	return(true);
+}
+
+// The places a map gives commander's units: the map's parts for that commander, which keep their
+// own commanders in a load with none of them (Mission::init, MISSION_LOAD_MP_LOGISTICS), as the
+// map's own units are given out when a game takes them.
+static std::vector<netforce::Spot> netStartPlaces (long commander) {
+
+	std::vector<netforce::Spot> places;
+	for (long i = 1; i <= mission->getNumParts(); i++) {	// part 0 is unused
+		PartPtr part = mission->getPart(i);
+		if (part->commanderID != commander)
+			continue;
+		netforce::Spot spot;
+		spot.x = part->position.x;
+		spot.y = part->position.y;
+		places.push_back(spot);
+	}
+	// a map with none for this commander: the middle, rather than no units at all
+	if (places.empty()) {
+		netforce::Spot middle;
+		middle.x = land->mapTopLeft3d.x + land->worldUnitsMapSide * 0.5f;
+		middle.y = land->mapTopLeft3d.y - land->worldUnitsMapSide * 0.5f;
+		places.push_back(middle);
+	}
+	return(places);
+}
+
+// Somewhere a unit can start: well inside the map, on ground a mech can stand on.
+static bool netSpotUsable (const netforce::Spot& spot) {
+
+	const float margin = 256.0f;
+	const float left = land->mapTopLeft3d.x + margin;
+	const float right = land->mapTopLeft3d.x + land->worldUnitsMapSide - margin;
+	const float top = land->mapTopLeft3d.y - margin;
+	const float bottom = land->mapTopLeft3d.y - land->worldUnitsMapSide + margin;
+	if ((spot.x < left) || (spot.x > right) || (spot.y > top) || (spot.y < bottom))
+		return(false);
+	Stuff::Vector3D at;
+	at.x = spot.x;
+	at.y = spot.y;
+	at.z = 0.0f;
+	return(GameMap->getPassable(at) && !land->getWater(at));
+}
+
+long MultiPlayer::addNetForces (void) {
+
+	const long players = netSession ? netSession->numPlayers() : 0;
+	ObjectManager->numMechs = 0;
+	ObjectManager->numVehicles = 0;
+	long added = 0;
+	// every machine the same units in the same order: the roster index names a unit on the wire
+	for (long commander = 0; commander < players; commander++) {
+		const netwire::Force& force = netSession->force((uint8_t)commander);
+		const std::vector<netforce::Spot> places = netStartPlaces(commander);
+		// 128 world units, three cells, a float holds exactly: every machine finds the same spots
+		const std::vector<netforce::Spot> spots = netforce::placeUnits(places, force.units.size(), 128.0f, netSpotUsable);
+		printf("[NETFORCE] commander %ld: %d units, %d places\n", commander, (int)force.units.size(), (int)places.size());
+		for (size_t i = 0; i < force.units.size(); i++) {
+			const netwire::ForceUnit& unit = force.units[i];
+			LogisticsVariant* variant = netFindVariant(unit);
+			LogisticsPilot* pilot = NULL;
+			// the host took nothing this data lacks; a client with other data must not end the game
+			if (!variant || !netFindPilot(unit.pilot, &pilot) || (i >= spots.size())) {
+				printf("[NETFORCE] commander %ld: no %s %d %s here\n", commander, unit.chassis.c_str(), (int)unit.variant, unit.pilot.c_str());
+				continue;
+			}
+			MoverInitData data;
+			memset(&data, 0, sizeof(MoverInitData));
+			data.objNumber = variant->getChassis()->getFitID();
+			data.rosterIndex = 255;
+			data.controlType = 2;
+			data.controlDataType = 1;
+			data.position.x = spots[i].x;
+			data.position.y = spots[i].y;
+			data.position.z = 0.0;
+			data.rotation = 0;
+			data.teamID = playerInfo[commander].team;
+			data.commanderID = commander;
+			data.baseColor = colors[playerInfo[commander].baseColor[BASECOLOR_TEAM]];
+			data.highlightColor1 = colors[playerInfo[commander].stripeColor];
+			data.highlightColor2 = colors[playerInfo[commander].stripeColor];
+			data.gestureID = 2;
+			data.active = 1;
+			data.exists = 1;
+			data.capturable = 0;
+			data.icon = 0;
+			// a designer variant's weapons are in its data, as a single player's are
+			data.variant = variant->getFileID();
+			strncpy(data.pilotFileName, (const char*)pilot->getFileName(), 49);
+			strcpy(data.brainFileName, "pbrain");
+			strncpy(data.csvFileName, (const char*)variant->getFileName(), 49);
+			const long moverHandle = mission->addMover(&data);
+			MoverPtr mover = (moverHandle > 0) ? (MoverPtr)ObjectManager->get(moverHandle) : NULL;
+			if (!mover || (mover->getObjectClass() != BATTLEMECH)) {
+				printf("[NETFORCE] commander %ld: could not make %s\n", commander, unit.chassis.c_str());
+				continue;
+			}
+			((BattleMech*)mover)->cBills = variant->getCost();
+			char* variantName = ((BattleMech*)mover)->variantName;
+			strncpy(variantName, (const char*)variant->getName(), sizeof(((BattleMech*)mover)->variantName) - 1);
+			variantName[sizeof(((BattleMech*)mover)->variantName) - 1] = 0;
+			added++;
+		}
+	}
+	fflush(stdout);
+	return(added);
+}
+
+//---------------------------------------------------------------------------
+
+long MultiPlayer::pollNetStart (void) {
 
 	if (!netSession)
-		return;
+		return(1);
 
-	// the units must be the same on every machine, in the same order: the roster
-	// index is what names a unit on the wire
-	unsigned long hash = 2166136261u;
-	for (long i = 0; i < MAX_MULTIPLAYER_MOVERS; i++)
-		if (moverRoster[i]) {
-			char line[64];
-			sprintf(line, "%ld %ld ", i, moverRoster[i]->getCommanderId());
-			hash = netHash(hash, line);
-			hash = netHash(hash, moverRoster[i]->getName() ? moverRoster[i]->getName() : "");
-		}
-
-	if (iAmHost) {
-		netSession->setRosterHash((uint32_t)hash);
-		if (!netWait([]() { return netSession->allReady(); }) || !netSession->start())
-			Fatal(0, " -netlisten: not everyone loaded the mission ");
-		}
-	else {
-		netSession->sendReady((uint32_t)hash);
-		const bool answered = netWait([]() {
-			return netSession->started() || netSession->hostLost() || (netSession->rejected() != netwire::RejectReason::None);
-		});
-		if (!answered || netSession->hostLost())
-			Fatal(0, " -netjoin: the host did not start the mission ");
-		if (netSession->rejected() != netwire::RejectReason::None)
-			Fatal(0, (std::string(" -netjoin: refused: ") + netRejectName(netSession->rejected())).c_str());
+	if (!netStartBegun) {
+		netStartBegun = true;
+		netStartGiveUp = netNow() + NET_WAIT_SECONDS;
+		// the units must be the same on every machine, in the same order: the roster
+		// index is what names a unit on the wire
+		unsigned long hash = 2166136261u;
+		for (long i = 0; i < MAX_MULTIPLAYER_MOVERS; i++)
+			if (moverRoster[i]) {
+				char line[64];
+				sprintf(line, "%ld %ld ", i, moverRoster[i]->getCommanderId());
+				hash = netHash(hash, line);
+				hash = netHash(hash, moverRoster[i]->getName() ? moverRoster[i]->getName() : "");
+			}
+		if (iAmHost)
+			netSession->setRosterHash((uint32_t)hash);
+		else
+			netSession->sendReady((uint32_t)hash);
 	}
+
+	netSession->update();
+	bool started = false;
+	if (iAmHost) {
+		netUpdateBeacon();
+		if (netSession->allLeft())
+			return(-1);
+		if (netSession->allReady()) {
+			// someone who cannot be told is dropped, and the rest play
+			netSession->start();
+			started = true;
+		}
+	}
+	else {
+		if (netSession->hostLost() || (netSession->rejected() != netwire::RejectReason::None))
+			return(-1);
+		started = netSession->started();
+	}
+	if (!started)
+		return((netNow() < netStartGiveUp) ? 0 : -1);
+
+	netLoading = false;
+	netStartBegun = false;
 	printf("[NET] mission start\n");
 	printf("[NET] %ld turrets\n", ObjectManager ? ObjectManager->getNumTurrets() : 0L);
 	for (long i = 0; ObjectManager && (i < ObjectManager->getNumTurrets()) && (i < 4); i++) {
@@ -752,6 +1649,24 @@ void MultiPlayer::waitForNetStart (void) {
 		printf("[NET] turret %ld at %.0f, %.0f, team %ld\n", i, at.x, at.y, ObjectManager->getTurret(i)->getTeamId());
 	}
 	fflush(stdout);
+	return(1);
+}
+
+//---------------------------------------------------------------------------
+
+void MultiPlayer::waitForNetStart (void) {
+
+	if (!netSession)
+		return;
+	long started;
+	while ((started = pollNetStart()) == 0)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	if (started > 0)
+		return;
+	if (iAmHost)
+		Fatal(0, netSession->allLeft() ? " -netlisten: everyone else left while the mission loaded " : " -netlisten: not everyone loaded the mission ");
+	netFatalIfRefused();
+	Fatal(0, " -netjoin: the host did not start the mission ");
 }
 
 //---------------------------------------------------------------------------
@@ -765,6 +1680,18 @@ bool MultiPlayer::isNetworked (void) {
 
 long MultiPlayer::update (void) {
 
+	if (netLobbyOpen || netLoading) {
+		netSession->update();
+		if (netLobbyOpen) {
+			if (iAmHost)
+				netLobbyTickHost(this);
+			else
+				netLobbyTickClient(this);
+		}
+		else if (iAmHost)
+			netUpdateBeacon();
+		return(MPLAYER_NO_ERR);
+	}
 	processMessages();
 	if (iAmHost) {
 		updateClients();
@@ -776,8 +1703,40 @@ long MultiPlayer::update (void) {
 
 //---------------------------------------------------------------------------
 
+static std::unique_ptr<netlan::Browser> netBrowser;
+static MC2Session netFoundSessions[64];
+
+static void netCloseAll (void) {
+
+	netBrowser.reset();
+	netRules.reset();
+	netBeacon.close();
+	netClose();
+}
+
+// With an address (the TCP/IP screen), asks that machine alone, as a broadcast cannot reach
+// one on another subnet, behind a router that keeps its clients apart, or from WSL.
 long MultiPlayer::beginSessionScan (char* ipAddress, bool persistent) {
 
+	uint32_t only = 0;
+	if (ipAddress && ipAddress[0] && !gos_net::LanSocket::parseAddress(ipAddress, only)) {
+		printf("[NET] not an IP address: %s\n", ipAddress);
+		fflush(stdout);
+		netBrowser.reset();
+		return(MPLAYER_ERR_HOST_NOT_FOUND);
+	}
+	netBrowser.reset(new netlan::Browser);
+	if (!netBrowser->open()) {
+		printf("[NET] cannot look for games on the local network\n");
+		fflush(stdout);
+		netBrowser.reset();
+		return(MPLAYER_ERR_NO_CONNECTION);
+	}
+	if (only) {
+		netBrowser->askOnly(only);
+		printf("[NET] asking %s for its game\n", ipAddress);
+		fflush(stdout);
+	}
 	return(MPLAYER_NO_ERR);
 }
 
@@ -785,6 +1744,7 @@ long MultiPlayer::beginSessionScan (char* ipAddress, bool persistent) {
 
 long MultiPlayer::endSessionScan (void) {
 
+	netBrowser.reset();
 	return(MPLAYER_NO_ERR);
 }
 
@@ -792,13 +1752,94 @@ long MultiPlayer::endSessionScan (void) {
 
 MC2Session* MultiPlayer::getSessions (long& sessionCount) {
 
-	return(NULL);
+	sessionCount = 0;
+	if (!netBrowser)
+		return(NULL);
+	netBrowser->update(netNow());
+	for (const netlan::Found& found : netBrowser->found()) {
+		if (sessionCount == (long)(sizeof(netFoundSessions) / sizeof(netFoundSessions[0])))
+			break;
+		const netwire::LanAnnounce& game = found.announce;
+		// a game from the command line with no lobby: its data hash has its mission in it, and these
+		// screens have nothing to answer that with
+		if (!game.lobby)
+			continue;
+		MC2Session& session = netFoundSessions[sessionCount++];
+		memset(&session, 0, sizeof(session));
+		strncpy(session.name, game.name.c_str(), MAXLEN_SESSION_NAME - 1);
+		strncpy(session.map, game.map.c_str(), MAXLEN_MAP_NAME - 1);
+		session.maxPlayers = (char)game.maxPlayers;
+		session.numPlayers = (char)game.numPlayers;
+		session.inProgress = game.inProgress;
+		// the list's item keeps a copy of this, and joinSession finds the game again by it
+		memcpy(&session.handle, &game.instance, sizeof(game.instance));
+	}
+	return(netFoundSessions);
 }
 
 //---------------------------------------------------------------------------
 
-bool MultiPlayer::hostSession (char* sessionName, char* playerName, long mxPlayers) {
+// Nobody in the lobby yet but whoever is about to be added.
+static void netEnterLobby (MultiPlayer* player, bool isHost, long commander) {
 
+	for (long i = 0; i < MAX_MC_PLAYERS; i++)
+		player->playerInfo[i].commanderID = -1;
+	player->iAmHost = isHost;
+	player->commanderID = commander;
+	player->inSession = true;
+	player->hostLeft = false;
+	player->startLoading = false;
+	player->missionSettings.map[0] = 0;
+	player->missionSettings.name[0] = 0;
+	player->missionSettings.maxTeams = 8;
+	player->missionSettings.maxPlayers = MAX_MC_PLAYERS;
+	netLobbyOpen = true;
+	netLobbyMap.clear();
+	netLobbyMapHash = 0;
+	netChoiceUntil = 0.0;
+	netSentRevision = 0;
+}
+
+bool MultiPlayer::hostSession (char* newSessionName, char* playerName, long mxPlayers) {
+
+	closeSession();
+	std::string error;
+	netTransport = gos_net::createGnsTransport(&error);
+	if (!netTransport) {
+		printf("[NET] no network: %s\n", error.c_str());
+		fflush(stdout);
+		return(false);
+	}
+	const uint32_t hash = netDataHash(NULL);
+	// another game on this machine can have the first ones
+	unsigned short port = 0;
+	for (unsigned short candidate = netsession::DEFAULT_PORT; !port && (candidate < netsession::DEFAULT_PORT + MAX_MC_PLAYERS); candidate++) {
+		netSession.reset(new netsession::Session(*netTransport));
+		if (netSession->hostLobby(candidate, (uint8_t)mxPlayers, hash))
+			port = candidate;
+	}
+	if (!port) {
+		printf("[NET] nowhere to listen\n");
+		fflush(stdout);
+		netClose();
+		return(false);
+	}
+	netRules.reset(new netlobby::Lobby((uint8_t)mxPlayers));
+	if (!netRules->addPlayer(0, netPlayerName())) {
+		netRules.reset();
+		netClose();
+		return(false);
+	}
+	netEnterLobby(this, true, 0);
+	const std::string name = netCleanName(newSessionName ? newSessionName : "", "Game");
+	strncpy(sessionName, name.c_str(), MAXLEN_SESSION_NAME - 1);
+	sessionName[MAXLEN_SESSION_NAME - 1] = 0;
+	printf("[NET] lobby %s on port %d, for up to %ld players\n", sessionName, (int)port, mxPlayers);
+	fflush(stdout);
+	netSetSessionAddress(this, NULL);
+	netAnnounce.lobby = true;
+	netStartBeacon(port, mxPlayers, "", sessionName);
+	netShowLobbyPlayers(this, netRules->state());
 	return(true);
 }
 
@@ -818,6 +1859,7 @@ void MultiPlayer::setLocked (bool set) {
 
 void MultiPlayer::setInProgress (bool set) {
 
+	missionSettings.inProgress = set;
 }
 //---------------------------------------------------------------------------
 
@@ -839,13 +1881,99 @@ void MultiPlayer::addTeamScore (int teamID, int score) {
 
 long MultiPlayer::joinSession (MC2Session* session, char* playerName) {
 
-	return(MPLAYER_ERR_SESSION_NOT_FOUND);
+	if (!session || !netBrowser)
+		return(MPLAYER_ERR_SESSION_NOT_FOUND);
+	uint32_t instance = 0;
+	memcpy(&instance, &session->handle, sizeof(instance));
+	std::string address;
+	unsigned short port = 0;
+	for (const netlan::Found& found : netBrowser->found())
+		if (found.announce.instance == instance) {
+			if (found.announce.protocol != netwire::PROTOCOL_VERSION)
+				return(MPLAYER_ERR_BAD_VERSION);
+			if (found.announce.inProgress)
+				return(MPLAYER_ERR_SESSION_IN_PROGRESS);
+			address = found.address;
+			port = found.announce.gamePort;
+		}
+	if (address.empty())
+		return(MPLAYER_ERR_SESSION_NOT_FOUND);
+
+	closeSession();
+	std::string error;
+	netTransport = gos_net::createGnsTransport(&error);
+	if (!netTransport) {
+		printf("[NET] no network: %s\n", error.c_str());
+		fflush(stdout);
+		return(MPLAYER_ERR_NO_CONNECTION);
+	}
+	netSession.reset(new netsession::Session(*netTransport));
+	if (!netSession->join(address.c_str(), port, netDataHash(NULL), netPlayerName())) {
+		netClose();
+		return(MPLAYER_ERR_HOST_NOT_FOUND);
+	}
+	printf("[NET] joining a lobby at %s port %d\n", address.c_str(), (int)port);
+	fflush(stdout);
+	// A short wait with the screen still: the host answered the browser a moment ago.
+	const double giveUp = netNow() + 5.0;
+	while ((netNow() < giveUp) && !netSession->hasLobbyState() && !netSession->hostLost() && (netSession->rejected() == netwire::RejectReason::None)) {
+		netSession->update();
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+	if (!netSession->hasLobbyState()) {
+		long result = MPLAYER_ERR_HOST_NOT_FOUND;
+		switch (netSession->rejected()) {
+			case netwire::RejectReason::WrongVersion:
+			case netwire::RejectReason::WrongData:
+				result = MPLAYER_ERR_BAD_VERSION;
+				break;
+			case netwire::RejectReason::GameFull:
+				result = MPLAYER_ERR_SESSION_FULL;
+				break;
+			default:
+				break;
+		}
+		printf("[NET] no lobby: %s\n", netRejectName(netSession->rejected()));
+		fflush(stdout);
+		netClose();
+		return(result);
+	}
+	netEnterLobby(this, false, netSession->commander());
+	netSetSessionAddress(this, address.c_str());
+	strncpy(sessionName, session->name, MAXLEN_SESSION_NAME - 1);
+	sessionName[MAXLEN_SESSION_NAME - 1] = 0;
+	netLobbyTickClient(this);
+	printf("[NET] in the lobby as commander %ld\n", commanderID);
+	fflush(stdout);
+	return(MPLAYER_NO_ERR);
 }
 
 //-----------------------------------------------------------------------------
 
+static void netForgetGame (void);
+
 long MultiPlayer::closeSession (void) {
 
+	// the screens call this on their way in, too, with nothing to close
+	if (!netSession)
+		return 0;
+	printf("[NET] leaving the session\n");
+	fflush(stdout);
+	netForgetGame();
+	netBeacon.close();
+	netRules.reset();
+	netLobbyOpen = false;
+	netLoading = false;
+	netClose();
+	inSession = false;
+	iAmHost = false;
+	commanderID = -1;
+	sessionName[0] = 0;
+	sessionIPAddress[0] = 0;
+	missionSettings.map[0] = 0;
+	missionSettings.name[0] = 0;
+	for (long i = 0; i < MAX_MC_PLAYERS; i++)
+		playerInfo[i].commanderID = -1;
 	return 0;
 }
 
@@ -853,6 +1981,7 @@ long MultiPlayer::closeSession (void) {
 
 void MultiPlayer::leaveSession (void) {
 
+	closeSession();
 }
 
 //-----------------------------------------------------------------------------
@@ -902,6 +2031,14 @@ bool MultiPlayer::waitForSessionEntry (void) {
 
 bool MultiPlayer::playersReadyToLoad (void) {
 
+	// The pilot screen asks each frame, and goes on to load once this is true: in a network game,
+	// once everyone has launched and their units are known here.
+	if (netSession && netLoading && !missionSettings.quickStart)
+	{
+		if (netOwnForceChosen && !netOwnForceSent)
+			netSendOwnForce(this);
+		return(netOwnForceSent && netForcesReady(this));
+	}
 	return(true);
 }
 
@@ -950,6 +2087,20 @@ void MultiPlayer::setPlayerBaseColor (long commanderID, long colorIndex) {
 
 void MultiPlayer::setPlayerTeam (long commanderID, long teamID) {
 
+	// the host's say, for anyone
+	if (!netRules || (commanderID < 0) || (commanderID >= MAX_MC_PLAYERS) || (teamID < 0) || (teamID >= MAX_MC_PLAYERS))
+		return;
+	const netwire::LobbyPlayer* lobbyPlayer = netRules->player((uint8_t)commanderID);
+	if (!lobbyPlayer)
+		return;
+	netwire::LobbyChoice choice;
+	choice.revision = netRules->state().revision;
+	choice.team = (uint8_t)teamID;
+	choice.baseColor = lobbyPlayer->baseColor;
+	choice.stripeColor = lobbyPlayer->stripeColor;
+	choice.ready = lobbyPlayer->ready;
+	choice.mapHash = netLobbyMapHash;
+	netRules->applyChoice((uint8_t)commanderID, choice);
 }
 
 //-----------------------------------------------------------------------------
@@ -1341,6 +2492,37 @@ void MultiPlayer::sendPlayerCID (NETPLAYER receiver, unsigned char subType, char
 
 void MultiPlayer::sendPlayerUpdate (NETPLAYER receiver, long stage, long newCommanderID) {
 
+	// The host giving a player other C-Bills on their row (aPlayerParams): what the screen
+	// wrote there goes to the lobby. Unchanged, it is no change.
+	if (netLobbyOpen && iAmHost && netRules && (newCommanderID >= 0) && (newCommanderID < MAX_MC_PLAYERS)
+			&& netRules->player((uint8_t)newCommanderID)) {
+		const long cBills = playerInfo[newCommanderID].cBills;
+		netRules->setPlayerCBills((uint8_t)newCommanderID, (cBills > 0) ? (int32_t)cBills : 0);
+	}
+	// This player's own place, from the parameters screen or the prefs screen (which says -1).
+	if (!netLobbyOpen || (commanderID < 0) || ((newCommanderID != commanderID) && (newCommanderID != -1)))
+		return;
+	const MC2Player& me = playerInfo[commanderID];
+	if ((me.team < 0) || (me.baseColor[BASECOLOR_PREFERENCE] < 0) || (me.stripeColor < 0))
+		return;
+	netwire::LobbyChoice choice;
+	choice.team = (uint8_t)me.team;
+	choice.baseColor = (uint8_t)me.baseColor[BASECOLOR_PREFERENCE];
+	choice.stripeColor = (uint8_t)me.stripeColor;
+	choice.ready = (me.ready != 0);
+	choice.mapHash = netLobbyMapHash;
+	choice.name = netCleanName(me.name, "");
+	if (iAmHost) {
+		// the next frame shows what the rules made of it
+		if (netRules) {
+			choice.revision = netRules->state().revision;
+			netRules->applyChoice((uint8_t)commanderID, choice);
+		}
+		return;
+	}
+	choice.revision = netSession->lobbyState().revision;
+	netChoiceUntil = netNow() + 1.0;
+	netSession->sendLobbyChoice(choice);
 }
 
 //---------------------------------------------------------------------------
@@ -1351,12 +2533,34 @@ void MultiPlayer::sendMissionSettingsUpdate (NETPLAYER receiver) {
 
 //---------------------------------------------------------------------------
 
-void MultiPlayer::sendChat (NETPLAYER receiver, char team, char* chatMessage) {
+// It shows here, as everywhere, when the host sends it back. A line with nothing in it is not sent.
+static void netSendChat (uint8_t team, uint8_t flags, const char* text) {
 
+	if (!netSession)
+		return;
+	netwire::Chat chat;
+	chat.team = team;
+	chat.flags = flags;
+	chat.text = netwire::chatText(text);
+	netSession->sendChat(chat);
 }
 
+// To everyone, or a team (team below 0 is everyone).
+void MultiPlayer::sendChat (NETPLAYER receiver, char team, char* chatMessage) {
+
+	netSendChat(((team >= 0) && (team < MAX_MC_PLAYERS)) ? (uint8_t)team : netwire::CHAT_EVERYONE, 0, chatMessage);
+}
+
+// A line about a player, from this machine's strings: resID's text has one %s, the name.
 void MultiPlayer::sendPlayerActionChat(NETPLAYER receiver, const char* playerName, unsigned long resID )
 {
+	if (!netSession || !playerName)
+		return;
+	char format[256];
+	char text[512];
+	cLoadString(resID, format, 255);
+	snprintf(text, sizeof(text), format, playerName);
+	netSendChat(netwire::CHAT_EVERYONE, netwire::CHAT_ABOUT_PLAYER, text);
 }
 
 
@@ -1382,6 +2586,10 @@ void MultiPlayer::sendPlayerInsignia (char* insigniaFileName, unsigned char* ins
 
 void MultiPlayer::sendMissionSetup (NETPLAYER receiver, long subType, CompressedMech* mechData) {
 
+	// Stage 7 is the pilot screen's Launch: this player's units are chosen. The other stages are
+	// the 2001 load barriers, which netsession does in its own way.
+	if ((subType == 7) && netLoading)
+		netSendOwnForce(this);
 }
 
 //---------------------------------------------------------------------------
@@ -1412,6 +2620,21 @@ extern MoverPtr BringInReinforcement (long vehicleID, long rosterIndex, long com
 static bool netSupportUnit[MAX_MULTIPLAYER_MOVERS] = {false};	// on the host: does not keep a team in the game
 static bool netSupportAsked = false;	// on a client: one request at a time, as there is one button
 static long netSupportCounts[5] = {0};	// vehicles begun, dropped, recoveries begun, mechs recovered, refusals
+
+// This process can play another game.
+static void netForgetGame (void) {
+
+	netGameEnded = false;
+	netOrdersApplied = netRepairsApplied = netHoldsApplied = 0;
+	std::fill(std::begin(netOrdersByCode), std::end(netOrdersByCode), 0L);
+	std::fill(std::begin(netWorldApplied), std::end(netWorldApplied), 0L);
+	netHqs.clear();
+	std::fill(std::begin(netSupportUnit), std::end(netSupportUnit), false);
+	netSupportAsked = false;
+	std::fill(std::begin(netSupportCounts), std::end(netSupportCounts), 0L);
+	netStartBegun = false;
+	BenchDirector::missionEnded();
+}
 
 static netwire::SupportEvent netSupportEvent (netwire::SupportStage stage, long commander, long rosterIndex, long vehicleId, long cost, const Stuff::Vector3D& pos) {
 
@@ -2641,7 +3864,11 @@ void MultiPlayer::processMessages (void) {
 		hostLeft = true;
 		printf("[NET] the host has gone\n");
 		fflush(stdout);
-		quitGame = true;
+		// from the menu, back to it (mechcmd2.cpp, on the mission's result); from a command line, out
+		if (justStartMission)
+			quitGame = true;
+		else
+			scenarioResult = mis_PLAYER_DRAW;
 	}
 }
 
@@ -2678,7 +3905,8 @@ long MultiPlayer::updateClients (bool forceIt) {
 			nextCheck = now + worldUpdateFrequency;
 			sendNetCheck(this);
 		}
-		if ((turn % 600) == 0)
+		// and once more at the end (forceIt), as a short battle can be over before turn 600
+		if (((turn % 600) == 0) || forceIt)
 			printf("[NET] turn %ld: sent weapon fire %ld (turrets %ld), weapon hit %ld, critical hit %ld; orders from clients %ld, holds %ld; %d clients\n",
 				(long)turn, moverWeaponFireLoad + turretWeaponFireLoad, turretWeaponFireLoad, weaponHitLoad, moverCriticalLoad, netOrdersApplied, netHoldsApplied, netSession->connectedClients());
 		return(MPLAYER_NO_ERR);
@@ -2925,8 +4153,31 @@ void MultiPlayer::destroy (void) {
 
 //---------------------------------------------------------------------------
 
+// The lines that came since the last call, at most count of them (ChatWindow::update). A player
+// ID carries the flags ChatWindow reads: 0x01000000 for no name before the line, 0x10000000 for
+// a team's line. Another team's lines are not shown, though they reach every machine.
 void MultiPlayer::getChatMessages( char** buffer, long* playerIDs, long& count )
 {
+	const long limit = (count < MAX_STORED_CHATS) ? count : MAX_STORED_CHATS;
+	count = 0;
+	if (!netSession)
+		return;
+	const MC2Player* me = getPlayerInfo(commanderID);
+	netwire::Chat chat;
+	while ((count < limit) && netSession->nextChat(chat)) {
+		const bool teamLine = (chat.team != netwire::CHAT_EVERYONE);
+		if (teamLine && (chat.from != commanderID) && (!me || (chat.team != (uint8_t)me->team)))
+			continue;
+		strncpy(currentChatMessages[count], chat.text.c_str(), MAX_CHAT_LENGTH - 1);
+		currentChatMessages[count][MAX_CHAT_LENGTH - 1] = 0;
+		buffer[count] = currentChatMessages[count];
+		playerIDs[count] = chat.from
+			| ((chat.flags & netwire::CHAT_ABOUT_PLAYER) ? 0x01000000 : 0)
+			| (teamLine ? 0x10000000 : 0);
+		printf("[NETCHAT] commander %d%s: %s\n", (int)chat.from, teamLine ? ", to its team" : "", currentChatMessages[count]);
+		fflush(stdout);
+		count++;
+	}
 }
 
 void MultiPlayer::redistributeRP( )

@@ -72,6 +72,7 @@ extern CPrefs prefs;
 
 #include"missionresults.h"
 #include"paths.h"
+#include"resultslayout.h"
 
 extern bool quitGame;
 extern bool justStartMission;
@@ -82,6 +83,7 @@ extern float loadProgress;
 extern bool aborted;
 
 #include "../resource.h"
+#include<utils/str_bounded.h>
 void DEBUGWINS_print (const char* s, long window = 0);
 
 
@@ -102,9 +104,45 @@ void Logistics::destroy (void)
 }	
 		
 //----------------------------------------------------------------------------------
+// The results screens' mode: the smallest that shows both Done buttons' clickable
+// text (results_layout::screenSize). A network game's results use another layout
+// (MPStats, 800x600), so they stay at 800x600.
+static void resultsScreenSize (long& width, long& height)
+{
+	long right = 0, bottom = 0;
+	if (!MPlayer)
+	{
+		char path[256];
+		snprintf( path, sizeof( path ), "%smcui_mr_layout.fit", artPath );
+		FitIniFile file;
+		if (NO_ERR == file.open( path ))
+		{
+			const char* const buttons[2] = { "SalvageAreaButton0", "PilotReviewButton0" };
+			for (int i = 0; i < 2; i++)
+			{
+				long x = 0, y = 0, w = 0, h = 0;
+				if (NO_ERR != file.seekBlock( buttons[i] ))
+					continue;
+				file.readIdLong( "XTextLocation", x );
+				file.readIdLong( "YTextLocation", y );
+				file.readIdLong( "TextWidth", w );
+				file.readIdLong( "TextHeight", h );
+				if (x + w > right)
+					right = x + w;
+				if (y + h > bottom)
+					bottom = y + h;
+			}
+			file.close();
+		}
+	}
+	results_layout::screenSize( right, bottom, LogisticsScreen::frontEndWidth(), LogisticsScreen::frontEndHeight(), width, height );
+}
+
+//----------------------------------------------------------------------------------
 void Logistics::start (long startMode)
 {
 	bMissionLoaded  = 0;
+	bNetStartPending = false;
 	userInput->setMouseCursor( mState_LOGISTICS );
 //	userInput->mouseOn();
 
@@ -121,14 +159,25 @@ void Logistics::start (long startMode)
 	{
 		case log_RESULTS: // pull out results later...
 			active = true;
-			//Heading back to logistics now.  The results screens have 800x600 layouts on any
-			//data; MainMenu and MissionBegin go on to the front end's mode
+			//Heading back to logistics now.  The results screens' size comes from their
+			//layout's Done buttons (resultsScreenSize): 800x600 on stock data, 1024x768 for
+			//Omnitech's. MainMenu and MissionBegin go on to the front end's mode
+			{
+			long resultsWidth = 800, resultsHeight = 600;
+			resultsScreenSize( resultsWidth, resultsHeight );
 			if (prefs.renderer == 3)
-				gos_SetScreenMode(800,600,16,0,0,0,true,localFullScreen,0,localWindow,0,localRenderer);
+				gos_SetScreenMode(resultsWidth,resultsHeight,16,0,0,0,true,localFullScreen,0,localWindow,0,localRenderer);
 			else
-				gos_SetScreenMode(800,600,16,prefs.renderer,0,0,0,localFullScreen,0,localWindow,0,localRenderer);
+				gos_SetScreenMode(resultsWidth,resultsHeight,16,prefs.renderer,0,0,0,localFullScreen,0,localWindow,0,localRenderer);
+			}
 
 			lastMissionResult = scenarioResult;
+			// scripts/smoke.sh: a run may end in a won mission before -autoexit's frames
+			// "won" only for the result the code below treats as a win
+			printf( "[MISSION] ended: %s\n", scenarioResult == mis_PLAYER_WIN_BIG ? "won" :
+				(scenarioResult == mis_PLAYER_WIN_SMALL ? "small win" :
+				(scenarioResult == mis_PLAYER_DRAW ? "draw" : "lost")) );
+			fflush( stdout );
 			if ( !missionResults )
 			{
 				LogisticsData::instance->init();
@@ -148,6 +197,12 @@ void Logistics::start (long startMode)
 					mission->destroy();
 					playFullScreenVideo( LogisticsData::instance->getFinalVideo() );
 					setLogisticsState(log_SPLASH);
+					// a resumed mission (Android) started without the menus
+					if ( !missionBegin )
+					{
+						missionBegin = new MissionBegin;
+						missionBegin->init();
+					}
 					missionBegin->beginSplash();
 					userInput->mouseOn();
 					char tmp[256];
@@ -161,8 +216,15 @@ void Logistics::start (long startMode)
 				}
 				else if ( LogisticsData::instance->isSingleMission() && !MPlayer )
 				{
-					missionBegin->beginSplash();
-					logisticsState = log_SPLASH;
+					// a -mission launch has no menus and no campaign to go back to:
+					// end the game, as a lost one does below
+					if ( justStartMission )
+						quitGame = true;
+					else
+					{
+						missionBegin->beginSplash();
+						logisticsState = log_SPLASH;
+					}
 				}
 				else
 				{
@@ -372,10 +434,23 @@ long Logistics::update (void)
 			}
 			else if ( MPlayer && MPlayer->isNetworked() )
 			{
-				// no lobby to go back to yet
 				printf( "[NET] results closed\n" );
 				fflush( stdout );
-				quitGame = true;
+				if ( justStartMission )
+					quitGame = true;
+				else
+				{
+					// Back to where a game is found or hosted, with a new MultiPlayer: nothing of
+					// this game carries over to the next. A session cannot go back to being a lobby.
+					MPlayer->closeSession();
+					delete MPlayer;
+					MPlayer = NULL;
+					// and new results: the textures MPStats loads once went with the mission
+					delete missionResults;
+					missionResults = NULL;
+					logisticsState = log_SPLASH;
+					missionBegin->beginAtConnectionScreen();
+				}
 			}
 			else if ( MPlayer )
 			{
@@ -416,6 +491,30 @@ long Logistics::update (void)
 				playFullScreenVideo( pVid );
 				return logisticsState;
 			}
+			if ( bNetStartPending )
+			{
+				// a frame at a time, as slower machines can take a while, and with the load screen up
+				const long started = MPlayer ? MPlayer->pollNetStart() : -1;
+				if ( started == 0 )
+					return(logisticsState);
+				bNetStartPending = false;
+				if ( started < 0 )
+				{
+					// the next update's MissionBegin takes it back to the main menu
+					printf( "[NET] the mission will not start\n" );
+					fflush( stdout );
+					mission->destroy();
+					if ( MPlayer )
+						MPlayer->hostLeft = true;
+					return(logisticsState);
+				}
+				eye->activate();
+				eye->update();
+				mission->start();
+				mission->update(); // force this, so we don't render first
+				MPlayer->setMode(MULTIPLAYER_MODE_MISSION);
+				bMissionLoaded = true;
+			}
 			if ( missionBegin->readyToLoad() && !bMissionLoaded )
 			{
 				missionBegin->end();	//Called to clean up ABL!!
@@ -424,6 +523,11 @@ long Logistics::update (void)
 
 				if (!beginMission(0, 0, 0)) {
 					missionBegin->beginAtConnectionScreen();
+					return(logisticsState);
+				}
+				if ( MPlayer && MPlayer->isNetworked() )
+				{
+					bNetStartPending = true;
 					return(logisticsState);
 				}
 				bMissionLoaded = true;
@@ -464,6 +568,29 @@ int _stdcall Logistics::beginMission(void*, int, void*[])
 
 	if (MPlayer)
 		MPlayer->setMode(MULTIPLAYER_MODE_LOADING);
+
+	// A network game has none of the stage messages below: the lobby's launch said who is who,
+	// and every machine starts from that, as a game from the command line does (mechcmd2.cpp).
+	if (MPlayer && MPlayer->isNetworked()) {
+		char netCommanders[MAX_MC_PLAYERS][3];
+		const long players = MPlayer->commandersForLoad(netCommanders);
+		MultiPlayTeamId = MPlayer->playerInfo[MPlayer->commanderID].team;
+		MultiPlayCommanderId = MPlayer->commanderID;
+		useUnlimitedAmmo = MPlayer->missionSettings.unlimitedAmmo;
+		if (mission)
+			mission->destroy();
+		if (MPlayer->missionSettings.quickStart)
+			mission->init(MPlayer->missionSettings.map, MISSION_LOAD_MP_QUICKSTART, 0, NULL, netCommanders, MultiPlayer::moversPerCommander(players));
+		else {
+			// none of the map's units, and then the ones each player chose, known here already
+			// (PilotReadyScreen waits for them)
+			mission->init(MPlayer->missionSettings.map, MISSION_LOAD_MP_LOGISTICS, 0, NULL, netCommanders, MultiPlayer::moversPerCommander(players));
+			MPlayer->addNetForces();
+			mission->missionInterface->initMechs();	// the force bar has this player's, as for a single player
+		}
+		// and it starts once everyone has loaded: Logistics::update
+		return(1);
+	}
 
 	char commandersToLoad[MAX_MC_PLAYERS][3] = {{0, 0, 0}, {1, 1, 1}, {2, 2, 2}, {3, 3, 3}, {4, 4, 4}, {5, 5, 5}, {6, 6, 6}, {7, 7, 7}};
 	long missionLoadType = LogisticsData::instance->skipLogistics() ? 
@@ -615,9 +742,9 @@ int _stdcall Logistics::beginMission(void*, int, void*[])
 				mechData.baseColor = MPlayer->colors[MPlayer->playerInfo[MPlayer->commanderID].baseColor[BASECOLOR_TEAM]];
 				mechData.highlightColor1 = MPlayer->colors[MPlayer->playerInfo[MPlayer->commanderID].stripeColor];
 				mechData.highlightColor2 = MPlayer->colors[MPlayer->playerInfo[MPlayer->commanderID].stripeColor];
-				strcpy(mechData.pilotFile, (*iter)->getPilot()->getFileName());
-				strcpy(mechData.mechFile, (*iter)->getFileName());
-				strcpy(mechData.variantName, (*iter)->getName());
+				copyBounded(mechData.pilotFile, (*iter)->getPilot()->getFileName());
+				copyBounded(mechData.mechFile, (*iter)->getFileName());
+				copyBounded(mechData.variantName, (*iter)->getName());
 				mechData.variantNum = (*iter)->getVariant()->getFileID();
 				mechData.cBills = (*iter)->getVariant()->getCost();
 				mechData.pos[0] = dropZoneList[dropZoneIndex].x;
@@ -768,10 +895,10 @@ int _stdcall Logistics::beginMission(void*, int, void*[])
 			data.position.Add(dropZoneList[0], scaled);
 			//data.position = dropZoneList[dropZoneIndex++];
 			data.objNumber = (*iter)->getFitID();
-			strcpy( data.csvFileName, (*iter)->getFileName() );
+			copyBounded( data.csvFileName, (*iter)->getFileName() );
 			if ( !(*iter)->getPilot() )
 				continue;
-			strcpy( data.pilotFileName, (*iter)->getPilot()->getFileName() );
+			copyBounded( data.pilotFileName, (*iter)->getPilot()->getFileName() );
 			data.overrideLoadedPilot = true;
 			data.gunnerySkill = (*iter)->getPilot()->getGunnery();
 			data.pilotingSkill = (*iter)->getPilot()->getPiloting();

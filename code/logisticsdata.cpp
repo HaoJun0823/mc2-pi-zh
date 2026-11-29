@@ -7,6 +7,7 @@ LogisticsData.cpp			: Implementation of the LogisticsData component.
 \*************************************************************************************************/
 
 #include"logisticsdata.h"
+#include"campaignstart.h"
 #include"file.h"
 #include"logisticserrors.h"
 #include"cmponent.h"
@@ -20,15 +21,19 @@ LogisticsData.cpp			: Implementation of the LogisticsData component.
 #include"logisticsscreen.h"
 #include"packet.h"
 #include"movobj.h"
+#include"typename.h"
 #include"gamesound.h"
 #include"prefs.h"
 #include"comndr.h"
 #include"missionresults.h"
 #include<zlib.h>
+#include"mc2xart.h"
 
 #ifndef VIEWER
 #include"multplyr.h"
 #include"chatwindow.h"
+// wolfman-MC2X campaign globals, saved with the campaign
+#include"campaignglobals.h"
 #else
 	bool MissionResults::FirstTimeResults = false;
 #endif
@@ -55,6 +60,9 @@ LogisticsData::LogisticsData()
 	missionInfo = 0;
 	rpJustAdded = false;
 	salvageCraftOverride = -1;
+	repairTruckOverride = -1;
+	artilleryPieceOverride = -1;
+	deployerOverride = -1;
 
 	bNewMechs = bNewWeapons = bNewPilots = 0;
 }
@@ -119,9 +127,8 @@ void LogisticsData::init()
 //*************************************************************************************************
 void LogisticsData::initComponents()
 {
-	char componentPath[256];
-	strcpy( componentPath, objectPath );
-	strcat( componentPath, "compbas.csv" );
+	char componentPath[1024];
+	MasterComponent::tableFileName( componentPath, sizeof( componentPath ) );
 
 	
 	File componentFile;
@@ -145,7 +152,7 @@ void LogisticsData::initComponents()
 	char* pLine = (char*)line;
 
 	// skip the first line
-	dataFile.readLine(line, 1024);
+	dataFile.readLine(line, sizeof(line) - 1);	// readLine terminates past maxLength
 
 	int		Ammo[512];
 	memset( Ammo, 0, sizeof ( int ) * 512 );
@@ -192,9 +199,8 @@ void LogisticsData::initPilots()
 
 	pilots.Clear();
 
-	char pilotPath[256];
-	strcpy( pilotPath, objectPath );
-	strcat( pilotPath, "pilots.csv" );
+	char pilotPath[512];
+	pilotListFileName( pilotPath, sizeof( pilotPath ) );
 
 	
 	File pilotFile;
@@ -206,7 +212,7 @@ void LogisticsData::initPilots()
 
 	while( true )
 	{
-		int bytesRead = pilotFile.readLine( pilotFileName, 256 );
+		int bytesRead = pilotFile.readLine( pilotFileName, sizeof(pilotFileName) - 1 );
 		
 		if ( bytesRead < 2 )
 			break;
@@ -224,11 +230,28 @@ void LogisticsData::initPilots()
 	}
 }
 
+// folder + stockFile, or MC2X's name for it (mc2xart.h)
+static void dataFilePath( char* path, size_t pathSize, const char* folder, const char* stockFile )
+{
+	char name[128];
+	stockOrMC2XFileName( folder, stockFile, name, sizeof( name ) );
+	snprintf( path, pathSize, "%s%s", folder, name );
+}
+
+void LogisticsData::inventoryFileName( char* path, size_t pathSize )
+{
+	dataFilePath( path, pathSize, artPath, "buildings.csv" );
+}
+
+void LogisticsData::pilotListFileName( char* path, size_t pathSize )
+{
+	dataFilePath( path, pathSize, objectPath, "pilots.csv" );
+}
+
 void LogisticsData::initVariants()
 {
-	char variantPath[256];
-	strcpy( variantPath, artPath );
-	strcat( variantPath, "buildings.csv" );
+	char variantPath[512];
+	inventoryFileName( variantPath, sizeof( variantPath ) );
 
 
 	CSVFile variantFile;
@@ -308,7 +331,7 @@ void LogisticsData::initVariants()
 		if ( NO_ERR != mechFile.open( variantFullPath ) )
 		{
 			char error[256];
-			sprintf( error, "couldn't open file %s", variantFullPath );
+			snprintf(error,sizeof(error), "couldn't open file %s", variantFullPath );
 			Assert( 0, 0, error );
 			return;
 		}
@@ -317,6 +340,9 @@ void LogisticsData::initVariants()
 		chassis->init( &mechFile, chassisID++ );
 		chassis->setFitID(fitID);
 		chassis->setScale( scale );
+		long groupID = 0;
+		if ( NO_ERR == variantFile.readLong( i, 2, groupID ) )
+			chassis->setGroupID( groupID );
 
 		int row = 23;
 		char buffer[256];
@@ -887,6 +913,20 @@ LogisticsVariant* LogisticsData::getVariant( const char* pCSVFileName, int Varia
 	return NULL;
 }
 
+LogisticsVariant* LogisticsData::getDesignerVariant( const char* chassisFileName, int fileID )
+{
+	for( VARIANT_LIST::EIterator iter = variants.Begin(); !iter.IsDone(); iter++ )
+	{
+		if ( (*iter)->isDesignerMech() && (*iter)->getFileID() == fileID
+			&& (*iter)->getFileName().Compare( chassisFileName, 0 ) == 0 )
+		{
+			return *iter;
+		}
+	}
+
+	return NULL;
+}
+
 void LogisticsData::removeMechsInForceGroup()
 {
 	if ( !inventory.Count() )
@@ -1096,6 +1136,21 @@ long	LogisticsData::save( FitIniFile& file )
 			(*pIter).save( file, pilotCount++ );
 		}
 
+	// pilots an Omnitech mission hired (hirePilot); stock saves have none
+	if ( hiredPilots.Count() )
+	{
+		file.writeBlock( "HiredPilots" );
+		file.writeIdLong( "Count", hiredPilots.Count() );
+		int hiredCount = 0;
+		for ( EList< EString, const EString& >::EIterator hIter = hiredPilots.Begin();
+			!hIter.IsDone(); hIter++ )
+		{
+			char key[32];
+			sprintf( key, "Pilot%d", hiredCount++ );
+			file.writeIdString( key, *hIter );
+		}
+	}
+
 	int mechCount = 0;
 	// save the inventory
 	for ( MECH_LIST::EIterator mIter = inventory.Begin();
@@ -1103,6 +1158,10 @@ long	LogisticsData::save( FitIniFile& file )
 		{
 			(*mIter)->save( file, mechCount++ );
 		}
+
+#ifndef VIEWER
+	campaignglobals::save( file );
+#endif
 
 	return 0;
 }
@@ -1127,9 +1186,13 @@ void LogisticsData::clearVariants()
 
 long	LogisticsData::load( FitIniFile& file )
 {
+#ifndef VIEWER
+	campaignglobals::load( file );
+#endif
 	clearInventory();
 	resourcePoints = 0;
 	pilots.Clear();
+	hiredPilots.Clear();
 	initPilots();
 	clearVariants();
 
@@ -1218,6 +1281,20 @@ long	LogisticsData::load( FitIniFile& file )
 		}
 
 		loadMech( file, count );
+	}
+
+	if ( NO_ERR == file.seekBlock( "HiredPilots" ) )
+	{
+		long hiredCount = 0;
+		file.readIdLong( "Count", hiredCount );
+		for ( long i = 0; i < hiredCount && i < 255; i++ )
+		{
+			char key[32];
+			char pilotName[255];
+			sprintf( key, "Pilot%ld", i );
+			if ( NO_ERR == file.readIdString( key, pilotName, 254 ) )
+				hirePilot( pilotName );
+		}
 	}
 
 	updateAvailability();
@@ -1584,7 +1661,7 @@ long LogisticsData::updateAvailability()
 	{
 		EString error;
 		error.Format( "Couldn't open %s", (char*)(const char*)purchaseFileName );
-		PAUSE(((char*)(const char*)error ));
+		PAUSE(( "%s", (const char*)error ));	// a file name from the campaign: never a format
 		return NO_PURCHASE_FILE;
 	}
 	// read in available components
@@ -1715,6 +1792,7 @@ long LogisticsData::updateAvailability()
 	// a pilot Omnitech offered once stays, see keepPlayedMissionsPilots
 	if ( omnitechData() )
 		keepPlayedMissionsPilots();
+	reapplyHiredPilots();
 
 	for (PILOT_LIST::EIterator pIter = pilots.Begin(); !pIter.IsDone(); pIter++ )
 	{
@@ -1763,6 +1841,46 @@ void LogisticsData::keepPlayedMissionsPilots()
 				if ( (*pIter).getFileName().Compare( pilotName, 0 ) == 0 )
 					(*pIter).setAvailable( true );
 			}
+		}
+	}
+}
+
+bool LogisticsData::hirePilot( const char* pilotFileName )
+{
+	if ( !pilotFileName || !pilotFileName[0] )
+		return false;
+
+	bool found = false;
+	for ( PILOT_LIST::EIterator pIter = pilots.Begin(); !pIter.IsDone(); pIter++ )
+	{
+		if ( (*pIter).getFileName().Compare( pilotFileName, 0 ) == 0 )
+		{
+			(*pIter).setAvailable( true );
+			found = true;
+		}
+	}
+	if ( !found )
+		return false;
+
+	for ( EList< EString, const EString& >::EIterator hIter = hiredPilots.Begin(); !hIter.IsDone(); hIter++ )
+	{
+		if ( (*hIter).Compare( pilotFileName, 0 ) == 0 )
+			return true;
+	}
+	hiredPilots.Append( EString( pilotFileName ) );
+	return true;
+}
+
+// updateAvailability makes the pilots the purchase files name available; a
+// hired pilot stays whatever they say
+void LogisticsData::reapplyHiredPilots()
+{
+	for ( EList< EString, const EString& >::EIterator hIter = hiredPilots.Begin(); !hIter.IsDone(); hIter++ )
+	{
+		for ( PILOT_LIST::EIterator pIter = pilots.Begin(); !pIter.IsDone(); pIter++ )
+		{
+			if ( (*pIter).getFileName().Compare( *hIter, 0 ) == 0 )
+				(*pIter).setAvailable( true );
 		}
 	}
 }
@@ -2351,29 +2469,41 @@ const char*				LogisticsData::getMissionFriendlyName( const char* missionName )
 }*/
 
 
-void				LogisticsData::startNewCampaign( const char* fileName )
+bool				LogisticsData::startNewCampaign( const char* fileName )
 {
-#ifndef VIEWER
-	if ( MPlayer )
-	{
-		delete MPlayer;
-		MPlayer = NULL;
-	}
-#endif
-
-	inventory.Clear();
-	resourcePoints = 0;
-	pilots.Clear();
-	initPilots();
-
+	// check the campaign before ending the one being played: a missing file, or
+	// a first group with no mission (the mission name below was read unset), is
+	// bad data to log, not a crash
 	FitIniFile file;
 
 	FullPathFileName path;
 	path.init( campaignPath, fileName, ".fit" );
 	if ( NO_ERR != file.open( path ) )
 	{
-		STOP(("COuld not find file %s to load campaign",path));
+		PAUSE(("Campaign %s not found", (const char*)path));
+		return false;
 	}
+	if ( !campaignstart::hasFirstMission( file ) )
+	{
+		PAUSE(("Campaign %s has no mission in its first group", (const char*)path));
+		return false;
+	}
+
+#ifndef VIEWER
+	if ( MPlayer )
+	{
+		delete MPlayer;
+		MPlayer = NULL;
+	}
+	campaignglobals::reset();
+#endif
+
+	inventory.Clear();
+	resourcePoints = 0;
+	pilots.Clear();
+	hiredPilots.Clear();
+	initPilots();
+
 	missionInfo->init( file );
 
 	// temporary, just so we can test
@@ -2385,6 +2515,7 @@ void				LogisticsData::startNewCampaign( const char* fileName )
 
 	soundSystem->setMusicVolume( prefs.MusicVolume );
 	soundSystem->playDigitalMusic(missionInfo->getCurrentLogisticsTuneId());
+	return true;
 }
 
 void LogisticsData::startMultiPlayer()
@@ -2392,6 +2523,7 @@ void LogisticsData::startMultiPlayer()
 	inventory.Clear();
 	resourcePoints = 0;
 	pilots.Clear();
+	hiredPilots.Clear();
 	initPilots();
 
 	// kill all old designer mechs
@@ -2402,10 +2534,9 @@ void LogisticsData::startMultiPlayer()
 	sprintf(findString,"data" PATH_SEPARATOR "multiplayer" PATH_SEPARATOR "*.var");
 
 
-#ifdef LINUX_BUILD
-    // sebi !NB
-    ENTER_DEBUGGER
-#else
+	// The designs players saved are for the mech lab, which a game with the map's own units
+	// (quickstart) does not open. Every build has LINUX_BUILD, so this was a trap on all of them.
+#ifndef LINUX_BUILD
 	WIN32_FIND_DATA	findResult;
 	HANDLE searchHandle = FindFirstFile(findString,&findResult); 
 	if (searchHandle != INVALID_HANDLE_VALUE)
@@ -2599,6 +2730,8 @@ int LogisticsData::addBuilding( long fitID, PacketFile& objectFile, float scale 
 			gosASSERT( 0 );
 
 		file.readIdString( "AppearanceName", bldg.fileName, 63 );
+		// no EncyclopediaID (6 of Omnitech's listed buildings): no description
+		bldg.encycloID = 0;
 		file.readIdLong( "EncyclopediaID", bldg.encycloID );
 
 
@@ -2645,6 +2778,10 @@ int LogisticsData::addBuilding( long fitID, PacketFile& objectFile, float scale 
 			}
 		}
 		
+		// name id 0 (20 of Omnitech's listed buildings): the type's own Name,
+		// as the hover label has it, so the Mechlopedia lists them
+		bldg.nameID = typeNameId( file, bldg.nameID );
+
 		bldg.scale = scale;
 		buildings.Append( bldg );
 
@@ -2788,6 +2925,8 @@ bool LogisticsData::canHaveSalavageCraft()
 }
 bool LogisticsData::canHaveRepairTruck()
 {
+	if ( repairTruckOverride >= 0 )
+		return repairTruckOverride != 0;
 	if ( !missionInfo )
 		return true;
 	return missionInfo->canHaveRepairTruck();
@@ -2800,9 +2939,19 @@ bool LogisticsData::canHaveScoutCopter()
 }
 bool LogisticsData::canHaveArtilleryPiece()
 {
+	if ( artilleryPieceOverride >= 0 )
+		return artilleryPieceOverride != 0;
 	if ( !missionInfo )
 		return true;
 	return missionInfo->canHaveArtilleryPiece();
+}
+bool LogisticsData::canHaveMC2XSupport( int missionSwitch )
+{
+	if ( ( missionSwitch == mc2xsupport::kDeployer ) && ( deployerOverride >= 0 ) )
+		return deployerOverride != 0;
+	if ( !missionInfo )
+		return true;
+	return missionInfo->canHaveMC2XSupport( missionSwitch );
 }
 bool LogisticsData::canHaveAirStrike()
 {

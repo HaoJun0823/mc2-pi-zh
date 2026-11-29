@@ -633,11 +633,60 @@ In slices, as it is large: finding a game and the data check first, then the lob
 - **Finding a game:** a host with a port to be reached on answers queries on UDP port 27816 (`code/netlan.*`, `GameOS/gameos/gos_net_lan.*`), and
   `-netjoin lan` joins the first game of its mission with room in it. A query goes to the broadcast address and to this machine. A Quest holds a
   `MulticastLock`, as its Wi-Fi otherwise drops broadcasts. Not yet run on a Quest, or between two machines. The browser screen does not use it yet.
-- **Left for the lobby:** `netGameEnded` and other statics in `multplyr.cpp` hold for the process, so a second game in one needs them reset. The
-  Quest's multicast lock is held for the app's whole life, single player included, where it should only be held while finding or hosting a game.
+- **The lobby's protocol:** `code/netlobby.*` holds the rules with no game in it: who is in, teams, colours, map, settings, ready, and whether a game can
+  start. `netwire` has `LobbyState` (host to clients, the whole of it on any change), `LobbyChoice` (a client's own part) and `LobbyLaunch`. `netsession`
+  has a lobby mode: players come and go up to a limit, and launch renumbers them from 0, as a gap left by someone leaving is more than the game takes.
+  A client reports the hash of the chosen map as it has it, and cannot be ready on another; the state says the host's, so a client can tell at once. A ready
+  answers one revision of the state, so one on its way as the host changes the settings does not count for the new ones. A map's name holds only letters, digits, `_`, `-` and inner spaces, which every stock mission fits; the Omnitech set is not checked. The hash covers
+  the map's `.fit` and `.pak`, but not its art or scripts. Someone who leaves while loading is not waited for: their units stay, as for someone who leaves in play, unless nobody
+  is left, when the host stops. A client follows only a launch of the players the state said. An announcement says whether it is a lobby, as each kind of game can be joined
+  only by its own: a plain game's data hash has its mission in it. Unit tested on the loopback.
+- **A lobby with nobody at the screen:** `-netlobby` on both ends goes through it for real. The host takes `-mission` and `-nethost N`, a client needs
+  no mission and learns it from the host, everyone is ready as soon as they can be, and the game launches when all N are in. Between two processes,
+  on x64 desktop GL, also with a host that calls its client (`-netcall`, `-netjoin wait`). It always plays the map's own units.
+- **The screens:** the original connection, browser and parameters screens run a game on the local network. `hostSession` and `joinSession` open the same
+  lobby as `-netlobby`, and `MultiPlayer::update` runs it each frame until the host launches, a local choice standing for a second while the host answers.
+  `beginMission` then loads as a game from the command line does, with no stage messages. At the end of a game each goes back to the connection screen with a
+  new `MultiPlayer`, as a session cannot go back to being a lobby. `net_smoke --screens` walks all this with `-uismoke`: no person has yet.
+- **Trouble from the menu:** the host going in a lobby, while loading or in play takes a client to the main menu, which says so; the wait for others to load
+  is a frame at a time behind the load screen (`pollNetStart`), and whoever leaves meanwhile is not waited for. From a command line these still end the process.
+- **Mech selection:** the host can untick Quickstart and set the C-Bills and drop weight, which the lobby's state carries (protocol 12). Each player then goes
+  through the briefing, the mech bay and purchase, and the pilot screen, as in a single mission. Launch on the pilot screen sends that player's force: each
+  unit named by its chassis's file, its designer variant's number and its pilot's file (`netwire::Force`), not described, so each machine makes it from its own
+  data. The host checks a client's against what the mech bay allows (`code/netforce.*`: designer variants its data has, known pilots, none twice, no more units,
+  C-Bills or tons than the game gives), and gives one that fails no units at all. Once it has everyone's, or they have gone, it sends them all, and the pilot
+  screen moves on. Every machine then loads the map with none of its units (`MISSION_LOAD_MP_LOGISTICS`) and makes everyone's, in commander order, so the
+  roster check at the start still holds. A player's units start on the places the map gives that commander's own units, then in square rings round them,
+  three cells apart, on ground a mech can stand on and well inside the map; a commander the map has no places for starts in its middle. The offsets are whole
+  multiples of a spacing a float holds exactly, so every machine finds the same spots. Once the host has launched it cannot leave the pilot screen, so after
+  five minutes it stops waiting: whoever has not chosen plays with no units, and a client that has heard nothing gives up on the host five minutes later.
+  `net_smoke --mechs` walks it, one Atlas each, on x64 desktop GL. Not yet: variants made in the mech lab and all tech (both still hidden), and a check
+  that a client bought from its faction's list. Each run
+  of the test buys one mech a side, so the rings, a refused force and a player leaving while choosing are unit tested but not played.
+- **Chat:** the 2001 chat window works on the lobby and logistics screens, and should in play, where no run has tried it (`netwire::Chat`, protocol 13). A client sends its line to the
+  host, which sends every line, its own among them, to everyone with who said it; nobody shows a line until it comes back, so all see the same order. A
+  team's line reaches every machine and only that team's shows it, so it is no secret from someone reading the traffic. What is typed is cut to 127
+  characters, and anything not printable ASCII, or a %, becomes a '?'. The 2001 code's own lines come with it: the pilot screen's "X is ready to launch."
+  says who has chosen, and the host's "about to start" and "launch aborted" say what a launch is doing. A line on its way as a launch renumbers everyone can
+  show under the other number's name. There is no limit on how often a client may send.
+- **C-Bills per player:** the host's spinners on a player's row give that player another amount (`LobbyPlayer::cBills`), and a new amount for everyone
+  replaces them all, as the 2001 screen did. The host checks each force against its own player's amount.
+- **Off for now on the parameters screen:** locking a game, booting a player and adding an AI. The Zone tab is off: the Local Network one is what opens, and TCP/IP joins by address. The prefs screen sets a name and colours, which go through `LobbyChoice`; a player's unit name and insignia stay on their own machine.
+- **Join by address, and the host's address:** the TCP/IP tab is on. It sends the LAN query to the typed address alone (UDP 27816), lists what answers
+  there and joins it, for where a broadcast cannot reach: another subnet, a router that keeps its clients apart, or a PC in WSL. The parameters screen's
+  "Host IP address" shows the host's own address (that of the interface with the default route, else the first one up that is not loopback or
+  link-local) and, on a client, the one it joined; it was always empty. A host in WSL with NAT networking (`wslinfo --networking-mode`) adds
+  "(WSL)" there and says in the log that nobody else can reach it: the game has an address on a virtual subnet only Windows reaches, and neither
+  another machine's broadcast nor its connection gets in. So with a PC in WSL the Quest (or any other machine) hosts, and the PC joins it by
+  address; or WSL's networking is mirrored (`.wslconfig`), which no run has tried. Joining by address still asks the beacon, so a host's firewall
+  must let in UDP 27816 as well as its game port. The Next arrow on the TCP/IP tab joins too.
+- **Left:** the Quest's multicast lock is held for the app's whole life, single player included, where it should only be held while finding or hosting a game.
+- **Not run yet:** two players on one team (a client with no screen cannot choose it, and smoke has two players), and the colours a lobby gives as they
+  look on the units. A client with another copy of a map stops with a message naming it, which no run has reached, as a game directory's maps are in its FST.
 - **Known and left:** ammo is not in the state a host sends after a repair, so a client's ammo display can differ from the host's. The host decides all firing.
 - **The data check:** `Hello` now carries a hash of the mission, `object2.pak` and `gamesys.fit`, where it had only the mission's name, so other
-  data is refused when joining. It does not cover the whole mod set, as the mission's art and scripts are not in it.
+  data is refused when joining. It also covers what the mech bay buys from, as `LogisticsData` reads it: `compbas.csv`, `pilots.csv` and each pilot's
+  file, and `buildings.csv` and each mech's sheet. It does not cover the whole mod set, as the mission's art and scripts are not in it.
 
 ### On a Quest 2 (2026-11-05)
 
@@ -691,8 +740,10 @@ Not settled by phase 2, against its exit criterion:
   `-autoexit`. The host stays fixed-step, so a run is repeatable on one machine.
   All three configurations and every game mode nightly and on PRs that change
   multiplayer code (`scripts/ci_multiplayer.sh`); other code PRs run one battle sanitized.
+  Nightly and on demand also: `mc2_m01` to `mc2_m10` with `-nethost` (`mc2_m02a` and `mc2_m02b`
+  not run), and, on the sanitized job, five repeats of `bench/net_support.fit`.
 - **Network conditions (CI):** GNS's simulator at, say, 0, 100 and 250 ms with
-  0, 2 and 5% loss.
+  0, 2 and 5% loss. CI runs 0 ms with no loss and 100 ms with 2%; nightly also 250 ms with 5% (sanitized job only).
 - **Convergence, in place of a desync check:** at the end of a run, and regularly
   in debug builds, host and client log per-mover alive state and armour, and
   position within a tolerance. CI compares the logs.

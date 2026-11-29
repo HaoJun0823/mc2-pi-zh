@@ -446,7 +446,6 @@ bool CSpecificEnemyUnitObjectiveCondition::Read( FitIniFile* missionFile )
 				if (pMover && /*(pMover->getTeamId() != Alignment()) &&*/ close_x && close_y) {
 					break;
 				}
-				printf("i=%ld\n", i);
 			}
 			if (!(i < numMovers)) { assert(false); return false; }
 		}
@@ -1219,6 +1218,10 @@ bool CDisplayTextMessage::Read( FitIniFile* missionFile )
 	long result = 0;
 	ECharString tmpECStr;
 	result = sReadIdString(missionFile, "Message", tmpECStr);
+	// wolfman-MC2X's DisplayInfoMessage (read as this action) keeps its
+	// line under InfoMsg
+	if (NO_ERR != result)
+		result = sReadIdString(missionFile, "InfoMsg", tmpECStr);
 	if (NO_ERR != result) { return false; }
 	m_message = tmpECStr.Data();
 	return true;
@@ -1230,8 +1233,23 @@ EString CDisplayTextMessage::InstanceDescription() {
 	return tmpEStr;
 }
 
+// For smoke runs and mission authoring: the objective chain in the log, one
+// line each. Line breaks in the text become spaces, so mission text cannot
+// start a line that scripts/smoke.sh would read as an error.
+static void logObjective (const char* what, const char* text)
+{
+	char line[512];
+	snprintf(line, sizeof(line), "%s", text ? text : "");
+	for (char* c = line; *c; c++)
+		if (*c == '\r' || *c == '\n')
+			*c = ' ';
+	printf("[OBJECTIVE] %.1fs %s: %s\n", scenarioTime, what, line);
+	fflush(stdout);
+}
+
 int CDisplayTextMessage::Execute()
 {
+	logObjective("message", m_message.Data());
 	ControlGui::instance->setChatText("", m_message.Data(), 0xf0000000, 0);
 	return true;
 }
@@ -1674,6 +1692,11 @@ static condition_species_type ConditionSpeciesMap(const char *speciesString) {
 }
 
 static action_species_type ActionSpeciesMap(const char *speciesString) {
+	// wolfman-MC2X's one new action, a line of text in the message area:
+	// stock's text message shows it. (An unknown name is read as PlayBIK,
+	// whose read then fails, so the action was dropped.)
+	if (0 == strcmp(speciesString, "DisplayInfoMessage"))
+		return DISPLAY_TEXT_MESSAGE;
 	action_species_type retval = PLAY_BIK;
 	int i;
 	for (i = 0; i < (int)NUM_ACTION_SPECIES; i += 1) {
@@ -1929,6 +1952,7 @@ objective_status_type CObjective::Status() {
 			m_resolved = true;
 			m_changedStatus = true;
 			m_resolvedStatus = OS_FAILED;
+			logObjective("failed", LocalizedTitle().Data());
 			if (!IsHiddenTrigger()) {
 				soundSystem->playBettySample(BETTY_CANNOT_COMP_OBJ);
 			}
@@ -1942,6 +1966,7 @@ objective_status_type CObjective::Status() {
 			m_resolved = true;
 			m_changedStatus = true;
 			m_resolvedStatus = OS_SUCCESSFUL;
+			logObjective("successful", LocalizedTitle().Data());
 			if (!IsHiddenTrigger()) {
 				soundSystem->playBettySample(BETTY_OBJECTIVE_COMPLETE);
 			}

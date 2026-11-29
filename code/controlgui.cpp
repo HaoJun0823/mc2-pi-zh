@@ -6,6 +6,10 @@ controlGui.cpp			: Implementation of the controlGui component.
 \*************************************************************************************************/
 
 #include"controlgui.h"
+#include"formation.h"
+#include"mc2xsupport.h"
+#include"mc2xhud.h"
+#include"mc2xunits.h"
 #include"team.h"
 #include"gamesound.h"
 #include"comndr.h"
@@ -38,6 +42,47 @@ controlGui.cpp			: Implementation of the controlGui component.
 #include"malloc.h"
 
 #include"chatwindow.h"
+#include<vector>
+
+static bool shownButtonAt( const ControlButton* buttons, int count, float mouseX, float mouseY );
+static void releaseButtonSet( ControlButton*& buttons, ButtonData*& data, int count, bool freeTextures );
+
+// wolfman-MC2X's exchange and spy map buttons, in mc2xCommandButtons' order
+static const int kMC2XCommands[] = { mc2xhud::kToResourcePoints, mc2xhud::kToCBills, mc2xhud::kSpyMap,
+	mc2xhud::kRechargeIndicator, mc2xhud::kDropshipFire, mc2xhud::kRechargeMode, mc2xhud::kReloadMode,
+	mc2xhud::kPickUp, mc2xhud::kDropOff, mc2xhud::kExitUnit, mc2xhud::kHideId, mc2xhud::kUnhideId };
+static const int kMC2XCommandCount = sizeof( kMC2XCommands ) / sizeof( kMC2XCommands[0] );
+
+// a unit of the player's that is selected
+static bool mc2xSelected( Mover* pMover )
+{
+	return pMover->isSelected() && pMover->getCommander()->getId() == Commander::home->getId();
+}
+
+// the player's selected units, by what MC2X's buttons need to know
+static mc2xhud::Selection mc2xSelection( Mover** first )
+{
+	mc2xhud::Selection s;
+	*first = 0;
+	for ( long i = 0; i < Team::home->getRosterSize(); i++ )
+	{
+		Mover* pMover = (Mover*)Team::home->getMover( i );
+		if ( !mc2xSelected( pMover ) )
+			continue;
+		if ( !*first )
+			*first = pMover;
+		const long type = pMover->getTypeHandle();
+		const bool supply = mc2xsupport::isSupplyCarrier( type );
+		s.units++;
+		s.dropships += mc2xsupport::isSpheroidDropship( type ) ? 1 : 0;
+		s.transports += ( mc2xunits::capacity( pMover ) > 0.f ) ? 1 : 0;
+		s.carrying += ( mc2xunits::carried( pMover ) > 0 ) ? 1 : 0;
+		s.supply += supply ? 1 : 0;
+		s.repair += ( pMover->isRefit() && !supply ) ? 1 : 0;
+		s.hidden += mc2xunits::idHidden( pMover ) ? 1 : 0;
+	}
+	return s;
+}
 
 
 
@@ -166,6 +211,21 @@ ControlGui::ControlGui()
 	buttonData = 0;
 	vehicleButtons = 0;
 	vehicleData = 0;
+	formationButtons = 0;
+	formationData = 0;
+	formationMenuOpen = false;
+	formationKind = formation::kNone;
+	mc2xSupportButtons = 0;
+	mc2xSupportData = 0;
+	support2Tab = 0;
+	support2TabData = 0;
+	supportPage = 1;
+	mc2xPendingBlock = -1;
+	mc2xCommandButtons = 0;
+	mc2xCommandData = 0;
+	spyMapTime = 0.f;
+	dropshipFireArmed = false;
+	pickUpArmed = false;
 
 	videoInfos = 0;
 	videoInfoCount = 0;
@@ -203,6 +263,7 @@ ControlGui::ControlGui()
 	tabFlashTime = 0;
 
 	memset( chatInfos, 0, MAX_CHAT_COUNT * sizeof ( ChatInfo ) );
+	lastChatIsForceGroup = false;
 
 	chatEdit.text.SetBufferSize( 512 );
 	playerNameEdit.setBufferSize( 16 ); // pre - alloc 
@@ -259,6 +320,11 @@ ControlGui::~ControlGui()
 	if ( vehicleData )
 		delete [] vehicleData;
 	vehicleData = 0;
+
+	releaseButtonSet( formationButtons, formationData, formation::kButtonCount, false );
+	releaseButtonSet( mc2xSupportButtons, mc2xSupportData, mc2xsupport::kUnitCount, false );
+	releaseButtonSet( support2Tab, support2TabData, 1, false );
+	releaseButtonSet( mc2xCommandButtons, mc2xCommandData, kMC2XCommandCount, false );
 
 	if ( missionStatusInfos )
 		delete [] missionStatusInfos;
@@ -349,6 +415,17 @@ void ControlGui::render( bool bPaused )
 		for (int i = 0; i < LAST_COMMAND; ++i )
 			buttons[i].render();
 
+		if ( formationButtons )
+		{
+			for ( int i = 0; i < formation::kButtonCount; ++i )
+				formationButtons[i].render();
+		}
+		if ( mc2xCommandButtons )
+		{
+			for ( int i = 0; i < kMC2XCommandCount; ++i )
+				mc2xCommandButtons[i].render();
+		}
+
 		// want to draw the tab on top last
 		for (int i = TACMAP_TAB; i < TACMAP_TAB + 3; i++ )
 		{
@@ -356,6 +433,19 @@ void ControlGui::render( bool bPaused )
 			{
 				buttons[i].render();
 			}
+		}
+
+		// MC2X's second support tab; the first looks raised while it is shown
+		if ( support2Tab && support2Tab->state != ControlButton::HIDDEN )
+		{
+			if ( support2Tab->state == ControlButton::PRESSED )
+			{
+				ControlButton* tab = getButton( VEHICLE_TAB );
+				ControlButton::makeUVs( tab->location, ControlButton::ENABLED, *tab->data );
+				tab->render();
+				ControlButton::makeUVs( tab->location, tab->state, *tab->data );
+			}
+			support2Tab->render();
 		}
 
 		getButton( LAYMINES )->render();
@@ -744,7 +834,7 @@ void ControlGui::RenderObjectives()
 			char total[256];
 			char total2[256];
 			cLoadString( IDS_TOTAL, total2, 255 );
-			sprintf( total, total2, sum );
+			snprintf(total,sizeof(total), total2, sum );
 			unsigned long width = guiFont.width( total );
 			drawShadowText( 0xffffffff, 0xff000000, guiFont.getTempHandle(), OBJECTIVESTOTALRIGHT - width, pos, 0, total,
 				0, guiFont.getSize() );
@@ -1170,6 +1260,10 @@ void ControlGui::update( bool bPaused, bool bLOS )
 		getButton( GUARDTOWER )->hide( 1 );
 		wasLayingMines = 0;
 	}
+
+	// MC2X's Formation button takes the same place, for any other units
+	updateFormationButtons( bMover && !bMineLayer && !bSalvage && !bRepair && !bGuardTower, mouseX, mouseY );
+	updateMC2XCommands( bPaused, mouseX, mouseY );
 	
 	if ( bMover && bJump )
 		getButton( JUMP_COMMAND )->disable( false );
@@ -1264,6 +1358,11 @@ bool ControlGui::isOverTacMap()
 
 bool ControlGui::inRegion( int mouseX, int mouseY, bool bPaused )
 {
+	if ( shownButtonAt( formationButtons, formation::kButtonCount, mouseX, mouseY )
+		|| shownButtonAt( mc2xSupportButtons, mc2xsupport::kUnitCount, mouseX, mouseY )
+		|| shownButtonAt( support2Tab, 1, mouseX, mouseY )
+		|| shownButtonAt( mc2xCommandButtons, kMC2XCommandCount, mouseX, mouseY ) )
+		return true;
 
 	for ( int i = 0; i < LAST_COMMAND; i++ )
 	{
@@ -1613,6 +1712,7 @@ void ControlGui::handleClick( int ID )
 		
 		if ( ID == VEHICLE_TAB )
 			LogisticsData::instance->rpJustAdded = 0;
+		supportPage = 1;	// MC2X's second support tab sets 2 after this
 		break;
 	case OBJECTIVES_COMMAND:
 		if ( !renderObjectives )
@@ -1766,6 +1866,8 @@ void ControlGui::updateVehicleTab(int mouseX, int mouseY, bool bLOS )
 {
 	for ( int i = LAST_VEHICLE - 1; i > -1 ; i-- )
 	{
+		if ( !stockVehicleShown( i ) )
+			continue;
 		if ( getButton( VEHICLE_TAB )->state & ControlButton::PRESSED )
 		{
 			if ( vehicleButtons[i].state & ControlButton::PRESSED )
@@ -1878,6 +1980,8 @@ void ControlGui::updateVehicleTab(int mouseX, int mouseY, bool bLOS )
 				getButton( 	RECOVERY_TEAM )->disable( true );  
 		}
 	}
+
+	updateMC2XSupport( (float)mouseX, (float)mouseY );
 }
 void ControlGui::renderVehicleTab()
 {
@@ -1888,6 +1992,8 @@ void ControlGui::renderVehicleTab()
 
 	for ( int i = 0; i < LAST_VEHICLE; i++ )
 	{
+		if ( !stockVehicleShown( i ) )
+			continue;
 		vehicleButtons[i].render();
 
 		long color = vehicleButtons[i].isEnabled() ?  0xff005392 : 0xff7f7f7f;
@@ -1916,6 +2022,8 @@ void ControlGui::renderVehicleTab()
 		}
 	}
 
+	renderMC2XSupport();
+
 	long left = RPLEFT;
 	long top = RPTOP;
 
@@ -1923,7 +2031,7 @@ void ControlGui::renderVehicleTab()
 	char originalStr[256];
 
 	cLoadString( IDS_RP, originalStr, 256 );
-	sprintf( buffer, originalStr, (long)LogisticsData::instance->getResourcePoints() );
+	snprintf(buffer,sizeof(buffer), originalStr, (long)LogisticsData::instance->getResourcePoints() );
 
 	//We are there.  Start flashing.
 	/// TUTORIAL!!!
@@ -2018,6 +2126,12 @@ void ControlGui::handleVehicleClick( int ID )
 			break;
 		case STOP_VEHICLE:
 			addingArtillery = addingVehicle = addingSalvage = false;
+			// an MC2X unit not yet on its way: its points back
+			if ( mc2xPendingBlock >= 0 )
+			{
+				LogisticsData::instance->addResourcePoints( mc2xsupport::costForBlock( mc2xPendingBlock ) );
+				mc2xPendingBlock = -1;
+			}
 			for (int i = 0; i < LAST_VEHICLE - 1; i++ )
 			{
 				if ( vehicleCosts[i] <= LogisticsData::instance->getResourcePoints() )
@@ -2064,6 +2178,7 @@ void ControlGui::unPressAllVehicleButtons()
 	addingArtillery = 0;
 	addingVehicle = 0;
 	addingSalvage = 0;
+	mc2xPendingBlock = -1;
 }
 
 void ControlGui::disableAllVehicleButtons()
@@ -2080,6 +2195,12 @@ void ControlGui::disableAllVehicleButtons()
 
 const char* ControlGui::getVehicleName( long& ID)
 {
+	if ( const mc2xsupport::Unit* unit = mc2xsupport::unitForBlock( mc2xPendingBlock ) )
+	{
+		ID = unit->objectNumber;
+		return unit->pilot;
+	}
+
 	for ( int i = GUARD_TOWER; i <= RECOVERY_TEAM; i++ )
 	{
 		if ( getButton( i )->state & ControlButton::PRESSED )
@@ -2127,6 +2248,8 @@ const char* ControlGui::getVehicleNameFromID (long ID) {
 	for (long i = 0; i < 5; i++)
 		if (vehicleIDs[i] == ID)
 			return(vehiclePilots[i]);
+	if ( const mc2xsupport::Unit* unit = mc2xsupport::unitForObject( ID ) )
+		return unit->pilot;
 	return(NULL);
 }
 
@@ -2156,6 +2279,8 @@ bool ControlGui::getRepair()
 bool ControlGui::getGuardTower()
 {
 	if ( getButton( GUARDTOWER )->state & ControlButton::PRESSED )
+		return 1;
+	if ( dropshipFireArmed )	// MC2X's dropships: the same fire at a point
 		return 1;
 
 	return 0;
@@ -2271,12 +2396,12 @@ bool ControlGui::getVehicleCommand( )
 	return false;
 }
 
-void ControlButton::initButtons( FitIniFile& buttonFile, long buttonCount, ControlButton* Buttons, ButtonData* Data, const char* str, aFont* font )
+void ControlButton::initButtons( FitIniFile& buttonFile, long buttonCount, ControlButton* Buttons, ButtonData* Data, const char* str, aFont* font, const int* fileIndex )
 {
 	char path[256];
 	for ( int i = 0; i < buttonCount; ++i )
 	{
-		sprintf( path, "%s%d", str, i );
+		sprintf( path, "%s%d", str, fileIndex ? fileIndex[i] : i );
 		Data[i].textureHandle = 0;
 
 		long result = buttonFile.seekBlock( path );
@@ -2671,13 +2796,19 @@ void ControlGui::swapResolutions( int resolutionX, int resolutionY )
 	FitIniFile buttonFile;
 	char path[256];
 
-	// a mod need not have every layout: Omnitech has no 1920
+	// a mod need not have every layout: Omnitech has no 1920. wolfman-MC2X
+	// names them mc2x_buttonlayout<w> (1024 and up): its 54 command and 22
+	// support buttons are read as stock's 20 and 8 (mc2xHud below)
 	int layoutWidth = hudLayoutWidth( resolutionX );
+	bool mc2xHud = false;
 	for ( ;; )
 	{
 		snprintf( path, sizeof( path ), "%sbuttonlayout%d.fit", artPath, layoutWidth );
 		if ( NO_ERR == buttonFile.open( path ) )
+		{
+			mc2xHud = buttonFile.openedMC2XName();
 			break;
+		}
 		const int smaller = hudLayoutWidth( layoutWidth - 1 );
 		if ( smaller == layoutWidth )
 		{
@@ -2742,6 +2873,9 @@ void ControlGui::swapResolutions( int resolutionX, int resolutionY )
 
 	long buttonCount;
 	buttonFile.readIdLong( "ButtonCount", buttonCount );
+	// MC2X's first 20 are stock's, same numbers; the rest are its own
+	if ( mc2xHud && buttonCount > LAST_COMMAND )
+		buttonCount = LAST_COMMAND;
 	Assert( buttonCount == 20, buttonCount, "wrong number of control buttons" );
 
 	// clean up old texture memeory
@@ -2782,6 +2916,14 @@ void ControlGui::swapResolutions( int resolutionX, int resolutionY )
 	 }
 
 	 buttonFile.readIdLong( "ButtonCount", buttonCount );
+	 // MC2X has 22 in its own order: read stock's 8 from where they are
+	 int mc2xVehicles[LAST_VEHICLE];
+	 if ( mc2xHud )
+	 {
+		 buttonCount = LAST_VEHICLE;
+		 for ( int i = 0; i < LAST_VEHICLE; i++ )
+			 mc2xVehicles[i] = mc2xVehicleButton( i );
+	 }
 	 Assert( buttonCount == 8, buttonCount, "wrong number of vehicle buttons" );
 
 	 if ( !vehicleButtons )
@@ -2790,8 +2932,18 @@ void ControlGui::swapResolutions( int resolutionX, int resolutionY )
 		vehicleData = new ButtonData[buttonCount];
 	 memset( vehicleData, 0, buttonCount * sizeof( ButtonData ) );
 
-	ControlButton::initButtons( buttonFile, buttonCount, vehicleButtons, vehicleData, "Vehicle" );
+	ControlButton::initButtons( buttonFile, buttonCount, vehicleButtons, vehicleData, "Vehicle", 0, mc2xHud ? mc2xVehicles : 0 );
+	if ( mc2xHud )
+	{
+		// MC2X numbers its 22 from 100 in its own order: give them stock's ids
+		for ( int i = 0; i < LAST_VEHICLE; i++ )
+			vehicleButtons[i].ID = LARGE_AIRSTRIKE + i;
+	}
 	
+	initFormationButtons( buttonFile, mc2xHud );
+	initMC2XSupport( buttonFile, mc2xHud );
+	initMC2XCommands( buttonFile, mc2xHud );
+
 	getButton( TACMAP_TAB )->press( true );
 
 	initStatics( buttonFile );
@@ -2803,6 +2955,487 @@ void ControlGui::swapResolutions( int resolutionX, int resolutionY )
 
 	
 	pauseWnd->init( buttonFile );
+}
+
+// a shown button of buttons[0..count) under the mouse
+static bool shownButtonAt( const ControlButton* buttons, int count, float mouseX, float mouseY )
+{
+	if ( !buttons )
+		return false;
+	for ( int i = 0; i < count; i++ )
+	{
+		const ControlButton& button = buttons[i];
+		if ( button.state != ControlButton::HIDDEN
+			&& button.location[0].x <= mouseX && mouseX <= button.location[2].x
+			&& button.location[0].y <= mouseY && mouseY <= button.location[1].y )
+			return true;
+	}
+	return false;
+}
+
+// the left button let go as a click, not at the end of a drag
+static bool leftClicked()
+{
+	return userInput->leftMouseReleased() && !userInput->isLeftDrag() && !userInput->wasLeftDrag();
+}
+
+// frees one of MC2X's extra button sets; their textures too, unless the HUD
+// is being destroyed (as stock's buttons are)
+static void releaseButtonSet( ControlButton*& buttons, ButtonData*& data, int count, bool freeTextures )
+{
+	if ( data && freeTextures )
+	{
+		for ( int i = 0; i < count; i++ )
+			mcTextureManager->removeTexture( mcTextureManager->get_gosTextureHandle( data[i].textureHandle ) );
+	}
+	delete [] buttons;
+	buttons = 0;
+	delete [] data;
+	data = 0;
+}
+
+// count buttons from the layout's <block><fileIndex[i]> blocks, hidden, each
+// with its block number for an ID
+static void loadButtonSet( FitIniFile& buttonFile, int count, ControlButton*& buttons, ButtonData*& data,
+	const char* block, const int* fileIndex )
+{
+	// value-initialised: zeroes, as the stock buttons' memset gives
+	buttons = new ControlButton[count]();
+	data = new ButtonData[count]();
+	ControlButton::initButtons( buttonFile, count, buttons, data, block, 0, fileIndex );
+	for ( int i = 0; i < count; i++ )
+	{
+		buttons[i].ID = fileIndex[i];
+		buttons[i].hide( 1 );
+	}
+}
+
+// the same, from blocks firstIndex to firstIndex + count - 1
+static void loadButtonSet( FitIniFile& buttonFile, int count, ControlButton*& buttons, ButtonData*& data,
+	const char* block, int firstIndex )
+{
+	std::vector<int> fileIndex( count );
+	for ( int i = 0; i < count; i++ )
+		fileIndex[i] = firstIndex + i;
+	loadButtonSet( buttonFile, count, buttons, data, block, fileIndex.data() );
+}
+
+// wolfman-MC2X's formation buttons (formation.h), from its layout's Button24
+// to Button43; other layouts have none
+void ControlGui::initFormationButtons( FitIniFile& buttonFile, bool mc2xHud )
+{
+	releaseButtonSet( formationButtons, formationData, formation::kButtonCount, true );
+	if ( !mc2xHud )
+	{
+		formationMenuOpen = false;
+		formationKind = formation::kNone;
+		return;
+	}
+
+	loadButtonSet( buttonFile, formation::kButtonCount, formationButtons, formationData, "Button", formation::kFirstPaletteButton );
+}
+
+// Shows the Formation button when bShow (units selected, none with a button of
+// their own), the palette while it is open and the indicator of the current
+// formation, and handles their clicks.
+void ControlGui::updateFormationButtons( bool bShow, float mouseX, float mouseY )
+{
+	if ( !formationButtons )
+		return;
+	if ( !bShow )
+		formationMenuOpen = false;
+
+	const int indicator = formation::indicatorButton( (formation::Kind)formationKind );
+	for ( int i = 0; i < formation::kButtonCount; i++ )
+	{
+		ControlButton& button = formationButtons[i];
+		const formation::Kind kind = formation::kindForButton( button.ID );
+		bool visible;
+		if ( button.ID == formation::kFormationButton )
+			visible = bShow;
+		else if ( kind != formation::kNotAFormation )
+			visible = bShow && formationMenuOpen;
+		else
+			visible = bShow && ( button.ID == indicator );
+		button.hide( !visible );
+		if ( !visible )
+			continue;
+
+		if ( button.ID == formation::kFormationButton )
+			button.press( formationMenuOpen );
+		else if ( kind != formation::kNotAFormation )
+			button.press( kind == formationKind );
+
+		if ( shownButtonAt( &button, 1, mouseX, mouseY ) )
+		{
+			helpTextHeaderID = button.data->helpTextHeader;
+			helpTextID = button.data->helpTextID;
+			if ( leftClicked() )
+			{
+				if ( button.ID == formation::kFormationButton )
+				{
+					formationMenuOpen = !formationMenuOpen;
+					soundSystem->playDigitalSample( LOG_SELECT );
+				}
+				else if ( kind != formation::kNotAFormation )
+				{
+					formationKind = kind;
+					formationMenuOpen = false;
+					soundSystem->playDigitalSample( LOG_SELECT );
+				}
+			}
+		}
+	}
+}
+
+int ControlGui::getVehicleCount()
+{
+	const mc2xsupport::Unit* unit = mc2xsupport::unitForBlock( mc2xPendingBlock );
+	return unit ? unit->count : 1;
+}
+
+// stock's support buttons stay off MC2X's second support tab, but for Cancel
+bool ControlGui::stockVehicleShown( int i )
+{
+	return !mc2xSupportButtons || ( supportPage == 1 ) || ( vehicleButtons[i].ID == STOP_VEHICLE );
+}
+
+// wolfman-MC2X's own support units (mc2xsupport.h), from its layout's
+// [Vehicle7] to [Vehicle20], and its second support tab (Button49); other
+// layouts have none. Stock's seven take MC2X's prices with its layout.
+void ControlGui::initMC2XSupport( FitIniFile& buttonFile, bool mc2xHud )
+{
+	// stock's prices, kept from before the first layout loaded
+	static long stockCosts[LAST_VEHICLE];
+	static bool stockCostsSaved = false;
+	if ( !stockCostsSaved )
+	{
+		memcpy( stockCosts, vehicleCosts, sizeof( stockCosts ) );
+		stockCostsSaved = true;
+	}
+	for ( int i = 0; i < LAST_VEHICLE; i++ )
+		vehicleCosts[i] = mc2xHud ? mc2xsupport::costForBlock( mc2xVehicleButton( i ) ) : stockCosts[i];
+
+	releaseButtonSet( mc2xSupportButtons, mc2xSupportData, mc2xsupport::kUnitCount, true );
+	releaseButtonSet( support2Tab, support2TabData, 1, true );
+	supportPage = 1;
+	if ( !mc2xHud )
+	{
+		mc2xPendingBlock = -1;
+		return;
+	}
+
+	loadButtonSet( buttonFile, mc2xsupport::kUnitCount, mc2xSupportButtons, mc2xSupportData, "Vehicle", mc2xsupport::kFirstUnit );
+	loadButtonSet( buttonFile, 1, support2Tab, support2TabData, "Button", 49 );
+}
+
+// The second support tab, and MC2X's units on the support tab shown: which
+// can be bought, and a click on one, which is then delivered as stock's
+// support vehicles are (getVehicleName).
+void ControlGui::updateMC2XSupport( float mouseX, float mouseY )
+{
+	if ( !mc2xSupportButtons )
+		return;
+
+	// MC2X has no multiplayer, and these units no network messages
+	if ( MPlayer )
+	{
+		supportPage = 1;
+		support2Tab->hide( 1 );
+		for ( int i = 0; i < mc2xsupport::kUnitCount; i++ )
+			mc2xSupportButtons[i].hide( 1 );
+		return;
+	}
+
+	const bool vehicleTab = ( getButton( VEHICLE_TAB )->state & ControlButton::PRESSED ) != 0;
+	support2Tab->hide( 0 );
+	support2Tab->press( vehicleTab && ( supportPage == 2 ) );
+	const bool released = leftClicked();
+	if ( shownButtonAt( support2Tab, 1, mouseX, mouseY ) )
+	{
+		helpTextHeaderID = support2TabData->helpTextHeader;
+		helpTextID = support2TabData->helpTextID;
+		if ( released )
+		{
+			handleClick( VEHICLE_TAB );
+			supportPage = 2;
+		}
+	}
+
+	const long resourcePoints = LogisticsData::instance->getResourcePoints();
+	const bool busy = addingArtillery || addingVehicle || addingSalvage;
+	for ( int i = 0; i < mc2xsupport::kUnitCount; i++ )
+	{
+		ControlButton& button = mc2xSupportButtons[i];
+		const int block = mc2xsupport::kFirstUnit + i;
+		const mc2xsupport::Unit* unit = mc2xsupport::unitForBlock( block );
+		const bool shown = vehicleTab && ( mc2xsupport::pageForBlock( block ) == supportPage );
+		button.hide( !shown );
+		if ( !shown )
+			continue;
+
+		if ( block == mc2xPendingBlock )
+		{
+			button.disable( 0 );
+			button.press( 1 );
+		}
+		else
+		{
+			if ( button.state == ControlButton::PRESSED )
+				button.press( 0 );
+			const bool off = busy || ( unit->cost > resourcePoints )
+				|| !LogisticsData::instance->canHaveMC2XSupport( unit->missionSwitch )
+				|| ( forceGroupBar.getIconCount() + unit->count > MAX_ICONS );
+			button.disable( off );
+		}
+
+		if ( shownButtonAt( &button, 1, mouseX, mouseY ) )
+		{
+			helpTextHeaderID = mc2xSupportData[i].helpTextHeader;
+			helpTextID = mc2xSupportData[i].helpTextID;
+			if ( released && ( button.state == ControlButton::ENABLED ) )
+			{
+				LogisticsData::instance->decrementResourcePoints( unit->cost );
+				mc2xPendingBlock = block;
+				addingVehicle = true;
+				getButton( INFO_COMMAND )->press( 0 );
+				for ( int v = 0; v < LAST_VEHICLE; v++ )
+				{
+					if ( vehicleButtons[v].ID != STOP_VEHICLE )
+						vehicleButtons[v].disable( 1 );
+				}
+				button.press( 1 );
+				soundSystem->playDigitalSample( LOG_SELECT );
+			}
+		}
+	}
+}
+
+// wolfman-MC2X's exchange and spy map buttons (mc2xhud.h), from its layout;
+// other layouts have none
+void ControlGui::initMC2XCommands( FitIniFile& buttonFile, bool mc2xHud )
+{
+	releaseButtonSet( mc2xCommandButtons, mc2xCommandData, kMC2XCommandCount, true );
+	if ( mc2xHud )
+		loadButtonSet( buttonFile, kMC2XCommandCount, mc2xCommandButtons, mc2xCommandData, "Button", kMC2XCommands );
+}
+
+// The exchanges between the mission's C-Bills and resource points, and the
+// spy map: every unit on the tac map for a minute of game time.
+void ControlGui::updateMC2XCommands( bool bPaused, float mouseX, float mouseY )
+{
+	if ( spyMapTime > 0.f && !bPaused )
+		spyMapTime -= frameLength;
+	tacMap.setSpyView( spyMapTime > 0.f );
+
+	if ( !mc2xCommandButtons )
+		return;
+
+	// MC2X has no multiplayer
+	const bool shown = !MPlayer && LogisticsData::instance;
+	const long cBills = shown ? LogisticsData::instance->getCBills() : 0;
+	const long resourcePoints = shown ? LogisticsData::instance->getResourcePoints() : 0;
+	const bool released = leftClicked();
+	Mover* first = 0;
+	const mc2xhud::Selection selection = shown ? mc2xSelection( &first ) : mc2xhud::Selection();
+	// an empty selection while hidden, which shows none of these
+	const bool dropshipFire = mc2xhud::shows( mc2xhud::kDropshipFire, selection );
+	const bool supplyModes = mc2xhud::shows( mc2xhud::kRechargeMode, selection );
+	const bool rechargeIndicator = mc2xhud::shows( mc2xhud::kRechargeIndicator, selection );
+	if ( !dropshipFire )
+		dropshipFireArmed = false;
+	if ( !mc2xhud::shows( mc2xhud::kPickUp, selection ) )
+		pickUpArmed = false;
+	// stock's buttons in the places these take (Reload shows with Recharge)
+	getButton( CUR_RANGE )->hide( dropshipFire );
+	getButton( FIRE_FROM_CURRENT_POS )->hide( supplyModes );
+	if ( supplyModes )
+		getButton( REPAIR )->hide( 1 );
+	// and MC2X's own Formation button and indicator, which share them
+	if ( formationButtons && ( supplyModes || rechargeIndicator ) )
+	{
+		formationMenuOpen = false;
+		for ( int f = 0; f < formation::kButtonCount; f++ )
+			formationButtons[f].hide( 1 );
+	}
+
+	for ( int i = 0; i < kMC2XCommandCount; i++ )
+	{
+		ControlButton& button = mc2xCommandButtons[i];
+		const bool forSelection = mc2xhud::isSelectionButton( button.ID );
+		const bool buttonShown = shown && ( !forSelection || mc2xhud::shows( button.ID, selection ) );
+		button.hide( !buttonShown );
+		if ( !buttonShown )
+			continue;
+
+		if ( forSelection )
+		{
+			bool pressed = false;
+			if ( button.ID == mc2xhud::kDropshipFire )
+				pressed = dropshipFireArmed;
+			else if ( button.ID == mc2xhud::kPickUp )
+				pressed = pickUpArmed;
+			else if ( button.ID == mc2xhud::kRechargeMode )
+				pressed = mc2xunits::supplyMode( first ) == mc2xunits::kRecharge;
+			else if ( button.ID == mc2xhud::kReloadMode )
+				pressed = mc2xunits::supplyMode( first ) == mc2xunits::kReload;
+			else if ( button.ID == mc2xhud::kRechargeIndicator )
+				pressed = mc2xunits::rechargeInReach( first );
+			button.disable( 0 );
+			button.press( pressed );
+		}
+		else
+		{
+			const bool spyRunning = ( button.ID == mc2xhud::kSpyMap ) && ( spyMapTime > 0.f );
+			if ( spyRunning )
+			{
+				button.disable( 0 );
+				button.press( 1 );
+			}
+			else
+			{
+				if ( button.state == ControlButton::PRESSED )
+					button.press( 0 );
+				button.disable( !mc2xhud::canUse( button.ID, cBills, resourcePoints ) );
+			}
+		}
+
+		if ( !shownButtonAt( &button, 1, mouseX, mouseY ) )
+			continue;
+		helpTextHeaderID = mc2xCommandData[i].helpTextHeader;
+		helpTextID = mc2xCommandData[i].helpTextID;
+		if ( released && forSelection && ( button.ID != mc2xhud::kRechargeIndicator ) )
+		{
+			handleMC2XUnitCommand( button.ID );
+			soundSystem->playDigitalSample( LOG_SELECT );
+			continue;
+		}
+		if ( !released || ( button.state != ControlButton::ENABLED ) )
+			continue;
+
+		const long toResourcePoints = mc2xhud::exchange( button.ID, cBills, resourcePoints );
+		if ( toResourcePoints > 0 )
+		{
+			LogisticsData::instance->decrementCBills( toResourcePoints );
+			LogisticsData::instance->addResourcePoints( toResourcePoints );
+		}
+		else if ( toResourcePoints < 0 )
+		{
+			LogisticsData::instance->decrementResourcePoints( -toResourcePoints );
+			LogisticsData::instance->addCBills( -toResourcePoints );
+		}
+		else if ( button.ID == mc2xhud::kSpyMap )
+		{
+			LogisticsData::instance->decrementCBills( mc2xhud::kSpyMapCost );
+			spyMapTime = mc2xhud::kSpyMapSeconds;
+			handleClick( TACMAP_TAB );
+		}
+		soundSystem->playDigitalSample( LOG_SELECT );
+	}
+}
+
+// MC2X's buttons for the selected units (mc2xhud.h, mc2xunits.h)
+void ControlGui::handleMC2XUnitCommand( int button )
+{
+	if ( button == mc2xhud::kDropshipFire )
+	{
+		dropshipFireArmed = !dropshipFireArmed;
+		return;
+	}
+	if ( button == mc2xhud::kPickUp )
+	{
+		pickUpArmed = !pickUpArmed;
+		return;
+	}
+
+	// the supply modes toggle: on for all, or off when all have it
+	Mover* first = 0;
+	for ( long i = 0; !first && ( i < Team::home->getRosterSize() ); i++ )
+	{
+		Mover* pMover = (Mover*)Team::home->getMover( i );
+		if ( mc2xSelected( pMover ) )
+			first = pMover;
+	}
+	int mode = mc2xunits::kSupplyOff;
+	if ( button == mc2xhud::kRechargeMode )
+		mode = ( mc2xunits::supplyMode( first ) == mc2xunits::kRecharge ) ? mc2xunits::kSupplyOff : mc2xunits::kRecharge;
+	else if ( button == mc2xhud::kReloadMode )
+		mode = ( mc2xunits::supplyMode( first ) == mc2xunits::kReload ) ? mc2xunits::kSupplyOff : mc2xunits::kReload;
+
+	for ( long i = 0; i < Team::home->getRosterSize(); i++ )
+	{
+		Mover* pMover = (Mover*)Team::home->getMover( i );
+		if ( !mc2xSelected( pMover ) )
+			continue;
+		switch ( button )
+		{
+			case mc2xhud::kRechargeMode:
+			case mc2xhud::kReloadMode:
+				mc2xunits::setSupplyMode( pMover, mode );
+				break;
+			case mc2xhud::kHideId:
+				mc2xunits::setIdHidden( pMover, true );
+				break;
+			case mc2xhud::kUnhideId:
+				mc2xunits::setIdHidden( pMover, false );
+				break;
+			case mc2xhud::kDropOff:
+				mc2xunits::dropOff( pMover );
+				break;
+			case mc2xhud::kExitUnit:	// shown for one unit only
+				mc2xunits::exitUnit( pMover );
+				break;
+		}
+	}
+}
+
+void ControlGui::endPickUp( Mover* target )
+{
+	pickUpArmed = false;
+	Mover* first = 0;
+	const mc2xhud::Selection selection = mc2xSelection( &first );
+	if ( !first || !mc2xhud::shows( mc2xhud::kPickUp, selection ) || !mc2xunits::pickUp( first, target ) )
+	{
+		soundSystem->playDigitalSample( INVALID_GUI );
+		return;
+	}
+	soundSystem->playDigitalSample( LOG_SELECT );
+}
+
+// as renderVehicleTab draws stock's: the one chosen framed, prices below
+void ControlGui::renderMC2XSupport()
+{
+	if ( !mc2xSupportButtons )
+		return;
+
+	char buffer[32];
+	for ( int i = 0; i < mc2xsupport::kUnitCount; i++ )
+	{
+		ControlButton& button = mc2xSupportButtons[i];
+		if ( button.state == ControlButton::HIDDEN )
+			continue;
+		button.render();
+
+		long color = button.isEnabled() ? 0xff005392 : 0xff7f7f7f;
+		if ( button.state == ControlButton::PRESSED )
+		{
+			ControlButton::makeUVs( button.location, ControlButton::ENABLED, *button.data );
+			GUI_RECT rect = { (long)button.location[0].x, (long)button.location[0].y,
+				(long)button.location[2].x, (long)button.location[2].y };
+			button.render();
+			ControlButton::makeUVs( button.location, button.state, *button.data );
+			drawEmptyRect( rect, 0xffffffff, 0xffffffff );
+			color = 0xffffffff;
+		}
+
+		const mc2xsupport::Unit* unit = mc2xsupport::unitForBlock( mc2xsupport::kFirstUnit + i );
+		long left = float2long( button.location[0].x );
+		long top = float2long( button.location[2].y + TEXT_SKIP );
+		long right = float2long( button.location[2].x );
+		long bottom = float2long( button.location[2].y + 30 + TEXT_SKIP );
+		snprintf( buffer, sizeof( buffer ), "%ld", unit->cost );
+		vehicleFont.render( buffer, left, top, right - left, bottom - top, color, 0, 2 );
+	}
 }
 
 void ControlGui::beginPause()
@@ -2927,7 +3560,8 @@ void ControlGui::setRolloverHelpText( unsigned long textID )
 	if ( helpTextID && textID != 0 )
 		return;
 
-	if ( useLeftRightMouseProfile )
+	// the touch screen's cursor works the one-button profile (missiongui.cpp)
+	if ( useLeftRightMouseProfile && !gos_TouchPointer() )
 		textID ++;
 
 	helpTextHeaderID = 0;
@@ -3029,17 +3663,20 @@ void ControlGui::setChatText( const char* playerName, const char* message, unsig
 	}
 
 	i = MAX_CHAT_COUNT - 1;
+	lastChatIsForceGroup = false;
 
-	gosASSERT( strlen( message ) < 128 );
-	gosASSERT( strlen( playerName ) < 32 );
+	gosASSERT( strlen( message ) < sizeof( chatInfos[i].message ) );
+	gosASSERT( strlen( playerName ) < sizeof( chatInfos[i].playerName ) );
 
 	chatInfos[i].backgroundColor = color;
-	strcpy( chatInfos[i].message, message );
-	strcpy( chatInfos[i].playerName, playerName );
+	// bounded: a mission's text message can be longer than the buffer (an Omnitech
+	// one is 299 characters), and strcpy wrote past it (Android stopped the game)
+	snprintf( chatInfos[i].message, sizeof( chatInfos[i].message ), "%s", message );
+	snprintf( chatInfos[i].playerName, sizeof( chatInfos[i].playerName ), "%s", playerName );
 	chatInfos[i].time = scenarioTime;
 	chatInfos[i].chatTextColor = chatColor;
 
-	long totalHeight = chatEdit.font.height( message, chatEdit.width() );
+	long totalHeight = chatEdit.font.height( chatInfos[i].message, chatEdit.width() );	// as stored, cut if it was longer
 	long lineHeight = chatEdit.font.height( "A", chatEdit.width() );
 
 
@@ -3053,6 +3690,21 @@ void ControlGui::setChatText( const char* playerName, const char* message, unsig
 		ChatWindow::instance()->update();
 	}
 
+}
+
+void ControlGui::setForceGroupText( const char* message )
+{
+	if ( lastChatIsForceGroup )
+	{
+		ChatInfo& last = chatInfos[MAX_CHAT_COUNT - 1];
+		snprintf( last.message, sizeof( last.message ), "%s", message );
+		last.time = scenarioTime;
+		if ( MPlayer && ChatWindow::instance() )
+			ChatWindow::instance()->update();
+	}
+	else
+		setChatText( "", message, 0x00ffffff, 0 );
+	lastChatIsForceGroup = true;
 }
 
 void ControlGui::renderChatText()

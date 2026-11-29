@@ -101,6 +101,9 @@
 #include"platform_windows.h"
 
 #include"gvehicl.h" // remove
+#include "forcegroupcycle.h"
+#include"mc2xunits.h"
+#include"utils/vr_eye.h"
 
 	static const char* terrainStr[NUM_TERRAIN_TYPES] = {
 			"Blue Water",	//MC_BLUEWATER_TYPE
@@ -121,6 +124,7 @@
 
 
 extern void testKeyStuff();
+extern bool vrWorldPickPoint (Stuff::Vector3D &point);
 
 extern long helpTextHeaderID;
 extern long helpTextID;
@@ -166,6 +170,7 @@ int MissionInterfaceManager::mouseY = 0;
 GameObject* MissionInterfaceManager::target = NULL;
 MissionInterfaceManager* MissionInterfaceManager::s_instance = NULL;
 gosEnum_KeyIndex MissionInterfaceManager::WAYPOINT_KEY = (gosEnum_KeyIndex)-1;
+int MissionInterfaceManager::lastForceGroup = -1;
 
 
 extern bool drawTerrainTiles;
@@ -181,6 +186,42 @@ extern bool useFaceLighting;
 extern bool useVertexLighting;
 extern bool renderTGLShapes;
 extern bool useLeftRightMouseProfile;
+
+// A touch screen's one finger is the left button, which in the left/right
+// profile only selects: missions take the 2001 one-button profile while the
+// cursor is the touch screen's (gos_TouchPointer). The preference stays.
+static bool leftRightProfile()
+{
+	return useLeftRightMouseProfile && !gos_TouchPointer();
+}
+
+// the cursor is over the touch screen's command bar (gos_GetTouchBar), which
+// is interface, not map: a drag ending there gives no order underneath
+static bool overTouchBar( long x, long y )
+{
+	gosTouchBarButton bar[8];
+	const int count = gos_GetTouchBar( bar, 8 );
+	const float fx = (float)x / Environment.screenWidth;
+	const float fy = (float)y / Environment.screenHeight;
+	for ( int i = 0; i < count; i++ )
+	{
+		if ( fx >= bar[i].x && fx < bar[i].x + bar[i].w && fy >= bar[i].y && fy < bar[i].y + bar[i].h )
+			return true;
+	}
+	return false;
+}
+
+//the interface is at x, y (the game's screen pixels), as the mouse checks
+//below find it: the control panel or the touch screen's command bar
+bool MissionInterfaceManager::isOverInterface( long x, long y )
+{
+	return controlGui.inRegion( x, y, isPaused() && !isPausedWithoutMenu() ) || overTouchBar( x, y );
+}
+
+bool MissionInterfaceManager::isOverPanel( long x, long y )
+{
+	return controlGui.inRegion( x, y, false ) || overTouchBar( x, y );
+}
 bool drawGUIOn = true;				//Used to shut off GUI for Screen Shots and Movie Mode
 bool toggledGUI = true;				//Used to tell if I shut the GUI off or if its in movieMode
 long lightState = 0;
@@ -304,7 +345,12 @@ MissionInterfaceManager::Command		MissionInterfaceManager::commands[MAX_COMMAND]
 		KEY_EQUALS,			-1,	-1,				false,		&MissionInterfaceManager::zoomIn,0, -1,
 		ALT | KEY_PERIOD, -1, -1,						false, &MissionInterfaceManager::rotateObjectLeft, 0, -1,
 		ALT | KEY_COMMA, -1, -1,				false,	&MissionInterfaceManager::rotateObjectRight, 0, -1,
-		KEY_PAUSE,		-1, -1,						true,		&MissionInterfaceManager::togglePause, 0, -1
+		KEY_PAUSE,		-1, -1,						true,		&MissionInterfaceManager::togglePause, 0, -1,
+		// force groups without number keys (the Quest's right stick sends these);
+		// kept last: hotkeys are saved by their index in this table
+		KEY_GRAVE,			-1, -1,						true,		&MissionInterfaceManager::selectNextForceGroup, 0, IDS_HOTKEY_NEXT_GROUP,
+		SHIFT | KEY_GRAVE,	-1, -1,						true,		&MissionInterfaceManager::selectPreviousForceGroup, 0, IDS_HOTKEY_PREVIOUS_GROUP,
+		CTRL | KEY_GRAVE,	-1, -1,						true,		&MissionInterfaceManager::makeNewForceGroup, 0, IDS_HOTKEY_NEW_GROUP
 
 };
 
@@ -319,7 +365,9 @@ void MissionInterfaceManager::init (void)
 	dragStart.Zero();
 	dragEnd.Zero();
 	isDragging = FALSE;	
+	vrDragPoints = 0;
 	terrainLineChanged = 0;
+	lastForceGroup = -1;
 	
 	for (long i=0;i<MAX_TEAMS;i++)
 	{
@@ -742,6 +790,8 @@ void MissionInterfaceManager::update (void)
 			dragStart.y = 0.f;
 		}
 	}
+	else if ( overTouchBar( mouseX, mouseY ) )
+		bGui = true;
 	else
 	{
 		helpTextHeaderID = helpTextID = 0;
@@ -755,6 +805,16 @@ void MissionInterfaceManager::update (void)
 	mouseXY.x = mouseX;
 	mouseXY.y = mouseY;
 	eye->inverseProject(mouseXY, wPos);
+	//VR: the point the controller's ray met, where the mouse was put; the
+	//ground found again under the mouse can be elsewhere (vrWorldPickPoint)
+	Stuff::Vector3D vrPoint;
+	if (!bGui && gos_VRPointerActive() && vrWorldPickPoint(vrPoint))
+	{
+		if (gos_VRPickLog() && (userInput->isLeftClick() || userInput->isRightClick()))
+			printf("[VR] click at mouse %d %d: ground under the mouse (%.0f %.0f %.0f), the ray's point (%.0f %.0f %.0f)\n",
+				mouseX,mouseY,wPos.x,wPos.y,wPos.z,vrPoint.x,vrPoint.y,vrPoint.z);
+		wPos = vrPoint;
+	}
 
 	// find out if this position is passable, has line of sight
 	int cellR, cellC;
@@ -858,7 +918,14 @@ void MissionInterfaceManager::update (void)
 
 	}
 	
-	if( useLeftRightMouseProfile ) // using AOE control style
+	// wolfman-MC2X's pick-up button armed: this click names the unit to carry
+	if ( controlGui.isPickingUp() && !bGui && userInput->leftMouseReleased() && !userInput->wasLeftDrag() )
+	{
+		controlGui.endPickUp( ( target && target->isMover() ) ? (Mover*)target : NULL );
+		return;
+	}
+
+	if( leftRightProfile() ) // using AOE control style
 	{
 		if ( WAYPOINT_KEY == -1 )
 			WAYPOINT_KEY = KEY_LCONTROL;
@@ -2529,12 +2596,15 @@ int MissionInterfaceManager::handleOrders( TacticalOrder& order)
 		isMoveOrder = true;
 		}
 	else if (order.code == TACTICAL_ORDER_MOVETO_POINT) {
+		MoverPtr movers[MAX_MOVERS];
 		for (long i = 0; i < pTeam->getRosterSize(); i++) {
 			Mover* pMover = pTeam->getMover(i);
 			if (pMover->isSelected() && pMover->getCommander()->getId() == Commander::home->getId())
-				numMovers++;
+				movers[numMovers++] = pMover;
 		}
 		MoverGroup::calcMoveGoals(order.getWayPoint(0), numMovers, moveGoals);
+		// wolfman-MC2X's formation, when its HUD's palette chose one
+		MoverGroup::calcFormationGoals(controlGui.getFormation(), order.getWayPoint(0), numMovers, movers, moveGoals);
 		isMoveOrder = true;
 	}
 
@@ -2544,6 +2614,8 @@ int MissionInterfaceManager::handleOrders( TacticalOrder& order)
 		Mover* pMover = (Mover*)pTeam->getMover( i );
 		if ( pMover->isSelected() && pMover->getCommander()->getId() == Commander::home->getId() )
 		{
+			mc2xunits::orderGiven( pMover );	// wolfman-MC2X's airlift: a pick-up is off
+
 			//---------------------------------------------------------------------
 			// Helper function--perhaps this should just be a part of the mover and
 			// group handleTacticalOrder() functions?
@@ -2962,8 +3034,8 @@ void MissionInterfaceManager::render (void)
 	if (drawGUIOn)
 	{
 		//-------------------------
-		// Draw the dragSelect Box
-		if (isDragging)
+		// Draw the dragSelect Box (VR: on the ground instead, drawVRDragBox)
+		if (isDragging && !gos_IsVR())
 		{
 			gos_VERTEX vertices[5];
 			DWORD color = SB_WHITE;
@@ -3122,6 +3194,23 @@ void MissionInterfaceManager::render (void)
 
 	controlGui.render( isPaused() && !isPausedWithoutMenu() );
 
+	// the touch screen's command bar (gos_touch): GameOS takes the fingers on
+	// it, the mission only draws it, over the map
+	gosTouchBarButton touchBar[8];
+	const int touchButtons = gos_GetTouchBar( touchBar, 8 );
+	for ( int i = 0; i < touchButtons; i++ )
+	{
+		GUI_RECT rect;
+		rect.left = (long)(touchBar[i].x * Environment.screenWidth);
+		rect.top = (long)(touchBar[i].y * Environment.screenHeight);
+		rect.right = (long)((touchBar[i].x + touchBar[i].w) * Environment.screenWidth);
+		rect.bottom = (long)((touchBar[i].y + touchBar[i].h) * Environment.screenHeight);
+		drawRect( rect, touchBar[i].lit ? 0xc0a06000 : 0x90000000 );
+		drawEmptyRect( rect, 0xffc0c0c0, 0xffc0c0c0 );
+		hotKeyFont.render( touchBar[i].label, rect.left, rect.top, rect.right - rect.left,
+			rect.bottom - rect.top, 0xffffffff, 0, 3 );
+	}
+
   /* 	if ( scenarioTime  < 7.0 )
    	{
    		long color = 0xff000000;
@@ -3190,7 +3279,7 @@ void MissionInterfaceManager::printDebugInfo()
 		land->worldToCell(wPos, row, col);
 		char debugString[256];
 		if (target)
-			sprintf(debugString, "POS = %s(%c) %ld,%ld [%d, %d] (%.4f, %.4f, %.4f) OBJ = %s\n", terrainStr[GameMap->getTerrain(row, col)], GameMap->getPassable(row, col) ? 'T' : 'F', GlobalMoveMap[0]->calcArea(row, col), GlobalMoveMap[1]->calcArea(row, col), row, col, wPos.x, wPos.y, wPos.z, target->getName());
+			snprintf(debugString,sizeof(debugString), "POS = %s(%c) %ld,%ld [%d, %d] (%.4f, %.4f, %.4f) OBJ = %s\n", terrainStr[GameMap->getTerrain(row, col)], GameMap->getPassable(row, col) ? 'T' : 'F', GlobalMoveMap[0]->calcArea(row, col), GlobalMoveMap[1]->calcArea(row, col), row, col, wPos.x, wPos.y, wPos.z, target->getName());
 		else
 			sprintf(debugString, "POS = %s(%c) %ld,%ld [%d, %d] (%.4f, %.4f, %.4f)\n", terrainStr[GameMap->getTerrain(row, col)], GameMap->getPassable(row, col) ? 'T' : 'F', GlobalMoveMap[0]->calcArea(row, col), GlobalMoveMap[1]->calcArea(row, col), row, col, wPos.x, wPos.y, wPos.z);
 		DEBUGWINS_print(debugString);
@@ -3319,6 +3408,19 @@ int MissionInterfaceManager::forceShot()
 
 void MissionInterfaceManager::selectForceGroup( int forceGroup, bool deselect )
 {
+	// a group with no living unit changes nothing (it used to clear the selection)
+	if ( forceGroup < 0 || forceGroup > 9 )
+		return;
+	bool anyLive = false;
+	for (long i=0;i<Team::home->getRosterSize() && !anyLive;i++)
+	{
+		Mover* pMover = (Mover*)Team::home->getMover( i );
+		anyLive = countsInForceGroup( pMover ) && pMover->isInUnitGroup( forceGroup );
+	}
+	if ( !anyLive )
+		return;
+	lastForceGroup = forceGroup;
+
 	Team* pTeam = Team::home;
 	bool bAllSelected = deselect ? false : true;
 	if ( deselect )
@@ -3352,8 +3454,95 @@ void MissionInterfaceManager::selectForceGroup( int forceGroup, bool deselect )
 			pMover->setSelected( !bAllSelected );
 	}
 }
+// a unit that selecting its force group would pick (as selectForceGroup does)
+bool MissionInterfaceManager::countsInForceGroup( Mover* pMover )
+{
+	return pMover && !pMover->isDisabled() && pMover->isOnGUI() && (pMover->getCommander()->getId() == Commander::home->getId());
+}
+
+// which force groups have such a unit
+void MissionInterfaceManager::liveForceGroups( bool live[10] )
+{
+	for ( int g = 0; g < 10; g++ )
+		live[g] = false;
+
+	Team* pTeam = Team::home;
+	for (long i=0;i<pTeam->getRosterSize();i++)
+	{
+		Mover* pMover = (Mover*)pTeam->getMover( i );
+		if ( !countsInForceGroup( pMover ) )
+			continue;
+		for ( int g = 0; g < 10; g++ )
+		{
+			if ( pMover->isInUnitGroup( g ) )
+				live[g] = true;
+		}
+	}
+}
+
+void MissionInterfaceManager::stepForceGroup( int direction )
+{
+	bool live[10];
+	liveForceGroups( live );
+	int group = forcegroups::cycle( live, lastForceGroup, direction );
+	if ( group != -1 )
+	{
+		selectForceGroup( group, true );
+		showForceGroupText( IDS_GROUP_SELECTED, group );
+	}
+}
+
+// says which group the next / previous / new group keys chose: they have no
+// number of their own, and in a headset the force bar may be out of sight
+void MissionInterfaceManager::showForceGroupText( int textId, int group )
+{
+	char format[64];
+	char text[64];
+	cLoadString( textId, format, sizeof( format ) - 1 );
+	snprintf( text, sizeof( text ), format, group );
+	instance()->controlGui.setForceGroupText( text );
+}
+
+int MissionInterfaceManager::selectNextForceGroup()
+{
+	stepForceGroup( 1 );
+	return 1;
+}
+
+int MissionInterfaceManager::selectPreviousForceGroup()
+{
+	stepForceGroup( -1 );
+	return 1;
+}
+
+// the selection becomes the first group with no living unit
+int MissionInterfaceManager::makeNewForceGroup()
+{
+	bool anySelected = false;
+	Team* pTeam = Team::home;
+	for (long i=0;i<pTeam->getRosterSize();i++)
+	{
+		Mover* pMover = (Mover*)pTeam->getMover( i );
+		if (pMover && pMover->isSelected() && (pMover->getCommander()->getId() == Commander::home->getId()))
+			anySelected = true;
+	}
+
+	bool live[10];
+	liveForceGroups( live );
+	int group = forcegroups::firstFree( live );
+	if ( !anySelected || group == -1 )
+	{
+		soundSystem->playDigitalSample( INVALID_GUI );
+		return 1;
+	}
+	makeForceGroup( group );
+	showForceGroupText( IDS_GROUP_MADE, group );
+	return 1;
+}
+
 void MissionInterfaceManager::makeForceGroup( int forceGroup )
 {
+	lastForceGroup = forceGroup;
 	Team* pTeam = Team::home;
 
 	for (int i=0;i<pTeam->getRosterSize();i++)
@@ -3383,14 +3572,16 @@ bool MissionInterfaceManager::moveCameraAround( bool lineOfSight, bool passable,
 	bool bRetVal = 0;
 	bool middleClicked = (!userInput->isLeftDrag() && !userInput->isRightDrag() && userInput->isMiddleClick());
 
-	if ( (useLeftRightMouseProfile && ((userInput->isLeftClick() && userInput->getKeyDown(KEY_T)) || userInput->isLeftDoubleClick()) && target) 
-		|| (!useLeftRightMouseProfile && userInput->isRightClick() && !userInput->isRightDrag() && target) && !bGui)
+	if ( (leftRightProfile() && ((userInput->isLeftClick() && userInput->getKeyDown(KEY_T)) || userInput->isLeftDoubleClick()) && target) 
+		|| (!leftRightProfile() && userInput->isRightClick() && !userInput->isRightDrag() && target) && !bGui)
 	{
 		if (eye)
 			((GameCamera *)eye)->setTarget(target);
 	}
 
-	if (!cameraClicked && !isPaused()) // sebi: only scoll if not paused
+	// sebi: only scoll if not paused; and not where a finger last lifted, as a
+	// touch screen's cursor stays there (two fingers scroll instead)
+	if (!cameraClicked && !isPaused() && !gos_TouchPointer())
 	{
 		if ( mouseX <= (screenScrollLeft))
 			scrollLeft();
@@ -3712,6 +3903,120 @@ void MissionInterfaceManager::doDrag(bool bGui)
 	{
 		dragStart.Zero();
 	}
+	updateVRDragOutline();
+}
+
+//VR: where the ground at x, y shows on the game camera's screen, at the
+//ground's height there (vr_eye::groundForScreen)
+static bool vrGroundOnScreen (float x, float y, void *, float screen[2])
+{
+	Stuff::Vector3D ground( x, y, 0.0f );
+	if ( Terrain::IsValidTerrainPosition( ground ) )
+		ground.z = land->getTerrainElevation( ground );
+	Stuff::Vector4D onScreen;
+	eye->projectZ( ground, onScreen );		//off the screen too: it fills it in
+	screen[0] = onScreen.x;
+	screen[1] = onScreen.y;
+	return true;
+}
+
+//VR: the ground that shows at sx, sy on the game camera's screen, found by
+//the projection the selection goes by, from the guess x, y (moved to the
+//answer); where that fails, the ground the camera's rays meet instead
+static Stuff::Vector3D vrGroundForScreen (float sx, float sy, float &x, float &y)
+{
+	Stuff::Vector3D ground;
+	if ( vr_eye::groundForScreen( vrGroundOnScreen, NULL, sx, sy, x, y, 8.0f ) )
+	{
+		ground.x = x;
+		ground.y = y;
+	}
+	else
+	{
+		Stuff::Vector4D screen;
+		screen.x = sx;
+		screen.y = sy;
+		screen.z = screen.w = 0.0f;
+		eye->inverseProjectZ( screen, ground );
+	}
+	ground.z = 0.0f;
+	if ( Terrain::IsValidTerrainPosition( ground ) )
+		ground.z = land->getTerrainElevation( ground );
+	return ground;
+}
+
+//VR: the drag box selects the units whose place on the game camera's screen
+//is inside it; the headset and the phone's tabletop do not show that screen,
+//so the box is drawn where those units stand: the ground under its edges
+//(Camera::inverseProjectZ meets the ground for VR), at the terrain's height
+void MissionInterfaceManager::updateVRDragOutline (void)
+{
+	vrDragPoints = 0;
+	if (!isDragging || !gos_IsVR() || !eye || !land)
+		return;
+	Stuff::Vector4D start;
+	eye->projectZ( dragStart, start );
+	const float corners[5][2] = { {start.x, start.y}, {dragEnd.x, start.y}, {dragEnd.x, dragEnd.y},
+		{start.x, dragEnd.y}, {start.x, start.y} };
+	//each point from the last, round from the corner pressed on, whose
+	//place on the ground is known
+	float x = dragStart.x, y = dragStart.y;
+	for (int edge = 0; edge < 4; edge++)
+	{
+		for (int step = 0; step < kVRDragSteps; step++)
+		{
+			const float t = (float)step / (float)kVRDragSteps;
+			const float sx = corners[edge][0] + t * (corners[edge + 1][0] - corners[edge][0]);
+			const float sy = corners[edge][1] + t * (corners[edge + 1][1] - corners[edge][1]);
+			vrDragOutline[vrDragPoints++] = vrGroundForScreen( sx, sy, x, y );
+		}
+	}
+	vrDragOutline[vrDragPoints++] = vrDragOutline[0];
+	//the middle, for the fill
+	vrDragCentre = vrGroundForScreen( 0.5f * (start.x + dragEnd.x), 0.5f * (start.y + dragEnd.y), x, y );
+}
+
+//VR: the drag box on the ground for the eye being drawn: a faint fill and a
+//white edge, over everything (the ground it follows would hide parts of it)
+void MissionInterfaceManager::drawVRDragBox (void)
+{
+	if (!isDragging || vrDragPoints < 2 || !gos_IsVR() || !eye)
+		return;
+	gos_SetRenderState( gos_State_AlphaMode, gos_Alpha_AlphaInvAlpha );
+	gos_SetRenderState( gos_State_Specular, FALSE );
+	gos_SetRenderState( gos_State_AlphaTest, FALSE );
+	gos_SetRenderState( gos_State_Texture, 0 );
+	gos_SetRenderState( gos_State_Filter, gos_FilterNone );
+	gos_SetRenderState( gos_State_ZCompare, 0 );
+	gos_SetRenderState( gos_State_ZWrite, 0 );
+
+	Stuff::Vector4D centre;
+	const bool centreSeen = eye->projectZ( vrDragCentre, centre );
+	for (long i = 0; i + 1 < vrDragPoints; i++)
+	{
+		Stuff::Vector4D a, b;
+		if (!eye->projectZ( vrDragOutline[i], a ) || !eye->projectZ( vrDragOutline[i + 1], b ))
+			continue;
+		gos_VERTEX v[3];
+		const Stuff::Vector4D *points[3] = { &a, &b, &centre };
+		for (int k = 0; k < 3; k++)
+		{
+			v[k].x = points[k]->x;
+			v[k].y = points[k]->y;
+			v[k].z = points[k]->z;
+			v[k].rhw = points[k]->w;
+			v[k].u = v[k].v = 0.0f;
+			v[k].argb = 0x30ffffff;
+			v[k].frgb = 0xff000000;
+		}
+		if (centreSeen)
+			gos_DrawTriangles( v, 3 );
+		v[0].argb = v[1].argb = 0xffffffff;
+		gos_DrawLines( v, 2 );
+	}
+	//the depth test back on for what is drawn after it
+	gos_SetRenderState( gos_State_ZCompare, 1 );
+	gos_SetRenderState( gos_State_ZWrite, 1 );
 }
 
 bool MissionInterfaceManager::canAddVehicle( const Stuff::Vector3D& pos )
@@ -4306,6 +4611,18 @@ void MissionInterfaceManager::addVehicle( const Stuff::Vector3D& pos )
 		return;
 
 	reinforcement = BringInReinforcement(vehicleID[Commander::home->getId()], 255, Commander::home->getId(), pos, true);
+
+	// wolfman-MC2X's kamikaze swarm: the rest of it round the first, started
+	// at once (the VTOL's own power-up is for the first)
+	const long count = controlGui.getVehicleCount();
+	for (long i = 1; i < count; i++) {
+		Stuff::Vector3D spot = pos;
+		spot.x += (i & 1) ? 64.0f : -64.0f;
+		spot.y += (i & 2) ? 64.0f : -64.0f;
+		MoverPtr extra = BringInReinforcement(vehicleID[Commander::home->getId()], 255, Commander::home->getId(), spot, true);
+		if (extra && extra->getPilot())
+			extra->getPilot()->orderPowerUp(true, ORDER_ORIGIN_SELF);
+	}
 }
 
 void MissionInterfaceManager::beginVtol (long supportID, long commanderID, Stuff::Vector3D* reinforcePos, MoverPtr salvageTarget)
@@ -4328,7 +4645,7 @@ void MissionInterfaceManager::beginVtol (long supportID, long commanderID, Stuff
 	if (vehicleID[commanderID] == 0) {
 		char s[1024];
 		sprintf(s, "beginvtol: supportID = %ld, commanderID = %ld, vehicleID = %ld, vehicleFile = %s", supportID, commanderID, vehicleID[commanderID], vehicleFile);
-		PAUSE((s));
+		PAUSE(("%s", s));
 	}
 
 	if ( !vTol[commanderID] )
@@ -4837,7 +5154,7 @@ int MissionInterfaceManager::quickDebugInfo() {
 		land->worldToCell(wPos, row, col);
 		char debugString[256];
 		if (target)
-			sprintf(debugString, "INFO = %s(%c%c) %ld(W%d) [%d, %d] (%.4f, %.4f, %.4f) #Pth=%ld(%ld) OBJ = %s\n",
+			snprintf(debugString,sizeof(debugString), "INFO = %s(%c%c) %ld(W%d) [%d, %d] (%.4f, %.4f, %.4f) #Pth=%ld(%ld) OBJ = %s\n",
 				terrainStr[GameMap->getTerrain(row, col)],
 				GameMap->getPassable(row, col) ? 'T' : 'F',
 				GameMap->getForest(row, col) ? 'T' : 'F',
@@ -5372,7 +5689,11 @@ int MissionInterfaceManager::loadHotKeys( FitIniFile& file )
 		{
 			char header[256];
 			sprintf( header, "Key%d", i );
-			file.readIdLong( header, commands[i].key );		
+			// a key missing from older prefs keeps its default (readIdLong
+			// gives 0 for a missing name, which would unbind it)
+			long savedKey;
+			if ( file.readIdLong( header, savedKey ) == NO_ERR )
+				commands[i].key = savedKey;
 		}
 
 		long tmp;
@@ -5530,6 +5851,9 @@ void testKeyStuff()
 
 int MissionInterfaceManager::toggleHotKeys()
 {
+	// no key reference layout (KeyboardRef::init logged it): not an empty pause screen
+	if ( !bDrawHotKeys && !keyboardRef->isLoaded() )
+		return 1;
 	bDrawHotKeys ^= 1;
 	if ( bDrawHotKeys )
 	{

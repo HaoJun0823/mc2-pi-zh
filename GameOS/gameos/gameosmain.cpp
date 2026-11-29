@@ -1,5 +1,6 @@
 #include "gameos.hpp"
 #include "gos_render.h"
+#include "gos_ar.h"
 #include "gos_xr.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,7 +9,11 @@
 
 #include <SDL2/SDL.h>
 #include "gos_input.h"
+#include "gos_touch.h"
+#include "gos_screen_keyboard.h"
+#include "android_data.h"
 #include "gos_logfile.h"
+#include "gos_wsl.h"
 
 #include "utils/camera.h"
 #include "utils/shader_builder.h"
@@ -47,6 +52,9 @@ extern void gos_DestroyAudio();
 
 static bool g_exit = false;
 static bool g_focus_lost = false;
+// the game's logic ran since the last input sample (the screen keyboard
+// counts a field's missed updates only then)
+static bool g_logic_since_sample = true;
 static bool g_gameplay_started = false;
 
 // -bench <csv>: fixed game step, fixed seed, no player input, per-frame
@@ -60,6 +68,9 @@ static bool g_fixed_step = false;
 
 void gos_SetFixedFrameLength(float seconds);	// gameos.cpp
 void gos_SetAutomatedRun(bool automated);	// gameos.cpp
+// between SDL_APP_WILLENTERBACKGROUND and SDL_APP_DIDENTERFOREGROUND: Android
+// may have taken the window's surface, so nothing is drawn (gos_IsInBackground)
+void gos_SetInBackground(bool background);	// gameos.cpp
 // gameos.cpp: -bench named stages (gos_BenchStageId) and -benchfov
 void gos_EnableBenchStages();
 void gos_SetBenchFOV(float fov);
@@ -270,15 +281,108 @@ static void handle_key_down( SDL_Keysym* keysym ) {
     }
 }
 
+// Whether the window grabs the mouse while it has focus.
+//
+// Under WSLg a grab never holds the Windows pointer in the window, and each one
+// makes the window lose focus again at once, so after Alt+Tab back (or a click)
+// the game had no focus, ignored input and showed the cursor (seen on
+// 2026-11-23; with no grab, focus stayed). So there it never grabs: the cursor
+// is still hidden, and a full screen window covers the screen. Only WSLg's own
+// display: Xvfb (smoke runs) or another X server in WSL grab as anywhere else.
+//
+// Anywhere else with the same trouble (an X11 game on another Wayland desktop,
+// say) is caught as it happens: focus lost within GRAB_FOCUS_LOSS_MS of a grab
+// turns the grab off for the rest of the run, with a line in the log. That one
+// loss still happens; a click or Alt+Tab gives the focus back.
+//
+// MC2_MOUSE_GRAB=0 never grabs, =1 always grabs (neither of the above).
+static const Uint32 GRAB_FOCUS_LOSS_MS = 250;
+static bool g_grab_off = false;     // no grab for the rest of the run
+static bool g_grab_forced = false;  // MC2_MOUSE_GRAB=1
+static Uint32 g_grabbed_at = 0;     // SDL_GetTicks() of the grab in place, 0 for none
+
+static void stop_mouse_grab(const char* why)
+{
+    g_grab_off = true;
+    printf("[INPUT] the mouse is not grabbed from now on: %s\n", why);
+    fflush(stdout);
+}
+
+static bool mouse_grab_allowed()
+{
+    static bool decided = false;
+    if(!decided) {
+        decided = true;
+        const char* setting = getenv("MC2_MOUSE_GRAB");
+        if(setting && setting[0])
+        {
+            if(strcmp(setting, "0") == 0)
+                stop_mouse_grab("MC2_MOUSE_GRAB=0");
+            else
+                g_grab_forced = true;
+        }
+        else if(gos_RunningInWslg())
+            stop_mouse_grab("WSLg, where a grab takes the focus away");
+    }
+    return !g_grab_off;
+}
+
+// Focus lost: if a grab took it away, grab no more (see mouse_grab_allowed).
+static void check_grab_on_focus_lost()
+{
+    const Uint32 grabbedAt = g_grabbed_at;
+    g_grabbed_at = 0;
+    if(!grabbedAt || g_grab_off || g_grab_forced)
+        return;
+    const Uint32 after = SDL_GetTicks() - grabbedAt;
+    if(after < GRAB_FOCUS_LOSS_MS) {
+        char why[96];
+        snprintf(why, sizeof(why), "focus lost %u ms after a grab, which this display does not take", (unsigned)after);
+        stop_mouse_grab(why);
+    }
+}
+
 static void set_mouse_capture(bool enabled)
 {
     graphics::RenderWindowHandle win = gos_GetWindow();
     bool fullscreen = graphics::is_window_fullscreen(win);
-    SDL_bool capture = (enabled /*&& fullscreen*/) ? SDL_TRUE : SDL_FALSE;
+    SDL_bool capture = (enabled /*&& fullscreen*/ && mouse_grab_allowed()) ? SDL_TRUE : SDL_FALSE;
     graphics::grab_window(win, (bool)capture);
 
+    // With no grab there is no capture either: on X11 a capture is a pointer
+    // grab too, with the same trouble. So in a window, a drag that ends
+    // outside it never sees its button go up, and ends at the next click.
     SDL_CaptureMouse(capture);
     SDL_ShowCursor(enabled ? SDL_DISABLE : SDL_ENABLE);
+    g_grabbed_at = capture ? (SDL_GetTicks() | 1u) : 0;
+}
+
+// The window events that decide who has the mouse, with the state after each:
+// how the WSLg grab trouble was found, and how the next one will be. Rare: a
+// line per Alt+Tab, minimize or restore, none per frame. (Not the pointer
+// crossing the window's edge, which with no grab can be hundreds a game.)
+static void log_window_event(const SDL_Event& event)
+{
+    if(event.type != SDL_WINDOWEVENT)
+        return;
+    const char* name = NULL;
+    switch(event.window.event) {
+        case SDL_WINDOWEVENT_FOCUS_GAINED: name = "focus gained"; break;
+        case SDL_WINDOWEVENT_FOCUS_LOST:   name = "focus lost"; break;
+        case SDL_WINDOWEVENT_MINIMIZED:    name = "minimized"; break;
+        case SDL_WINDOWEVENT_RESTORED:     name = "restored"; break;
+        case SDL_WINDOWEVENT_SHOWN:        name = "shown"; break;
+        case SDL_WINDOWEVENT_HIDDEN:       name = "hidden"; break;
+        default: return;
+    }
+    SDL_Window* window = SDL_GetWindowFromID(event.window.windowID);
+    const Uint32 flags = window ? SDL_GetWindowFlags(window) : 0;
+    printf("[INPUT] %u ms: window %s: input focus %d, mouse focus %d, grabbed %d, ignored %d\n",
+        (unsigned)SDL_GetTicks(), name,
+        (flags & SDL_WINDOW_INPUT_FOCUS) ? 1 : 0, (flags & SDL_WINDOW_MOUSE_FOCUS) ? 1 : 0,
+        (window && SDL_GetWindowGrab(window)) ? 1 : 0,
+        (g_focus_lost && event.window.event != SDL_WINDOWEVENT_FOCUS_GAINED) ? 1 : 0);
+    fflush(stdout);
 }
 
 // sample: the game steps this frame, so read the keys and buttons now. In VR
@@ -293,7 +397,13 @@ static void process_events( bool sample, bool reset ) {
     SDL_Event event;
     while( SDL_PollEvent( &event ) ) {
 
-        if(g_focus_lost) {
+        log_window_event(event);
+
+        // the app's own events come whether or not the window has focus
+        // (Android takes it away before the app goes into the background)
+        const bool appEvent = event.type == SDL_APP_WILLENTERBACKGROUND || event.type == SDL_APP_DIDENTERFOREGROUND
+            || event.type == SDL_RENDER_DEVICE_RESET || event.type == SDL_QUIT;
+        if(g_focus_lost && !appEvent) {
             if(event.type != SDL_WINDOWEVENT || event.window.event != SDL_WINDOWEVENT_FOCUS_GAINED) {
                 continue;
             } else {
@@ -308,6 +418,7 @@ static void process_events( bool sample, bool reset ) {
             switch( event.type ) {
             case SDL_KEYDOWN: case SDL_KEYUP: case SDL_MOUSEMOTION:
             case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL:
+            case SDL_FINGERDOWN: case SDL_FINGERUP: case SDL_FINGERMOTION:
                 continue;
             }
         }
@@ -322,6 +433,37 @@ static void process_events( bool sample, bool reset ) {
         case SDL_QUIT:
             g_exit = true;
             break;
+        // Android: the app is going into the background. These two events
+        // arrive together; SDL then blocks this thread in a later event poll
+        // until the app comes back (SDL_HINT_ANDROID_BLOCK_ON_PAUSE), and
+        // pauses the sound itself. The game pauses its mission now: the
+        // system may close the app without another frame.
+        case SDL_APP_WILLENTERBACKGROUND:
+            printf("[APP] going into the background\n");
+            fflush(stdout);
+            gos_touch::cancel();
+            gos_ar::pause();         // lets go of the camera
+            // set first: a STOP in the suspend save must not wait on a
+            // message box nobody can see (gameos_debugging.cpp)
+            gos_SetInBackground(true);
+            if(!gos_IsAutomatedRun() && Environment.AppSuspending)
+                Environment.AppSuspending();
+            break;
+        case SDL_APP_DIDENTERFOREGROUND:
+            printf("[APP] back in the foreground\n");
+            gos_SetInBackground(false);
+            gos_ar::resume();
+            if(!gos_IsAutomatedRun() && Environment.AppResumed)
+                Environment.AppResumed();
+            break;
+        // SDL found the GL context gone when the app came back and made a
+        // new one. Every texture and buffer went with the old one, and the
+        // engine cannot reload them (MOBILE.md, app lifecycle): quit rather
+        // than draw garbage or crash.
+        case SDL_RENDER_DEVICE_RESET:
+            printf("[APP] FATAL: the GL context was lost in the background; the game cannot reload its textures, quitting\n");
+            g_exit = true;
+            break;
         case SDL_WINDOWEVENT:
             switch(event.window.event) {
                 case SDL_WINDOWEVENT_RESIZED:
@@ -330,24 +472,47 @@ static void process_events( bool sample, bool reset ) {
                     float w = (float)event.window.data1;(void)w;
                     float h = (float)event.window.data2;(void)h;
                     SPEW(("INPUT", "resize event: w: %f h:%f\n", w, h));
+#ifdef __ANDROID__
+                    // the game keeps Android's surface at whatever size it is
+                    // (keepSurface, gameos_graphics.cpp): follow it when Android
+                    // changes it (split screen, a foldable), or the picture and
+                    // the touch and mouse positions are scaled to the old size
+                    if(gos_GetWindow())
+                        graphics::get_drawable_size(gos_GetWindow(), &Environment.drawableWidth, &Environment.drawableHeight);
+#endif
                     break;
                 }
                 case SDL_WINDOWEVENT_FOCUS_LOST:
+#ifdef __ANDROID__
+                    printf("[APP] focus lost\n");
+#endif
                     g_focus_lost = true;
+                    gos_touch::cancel();
+                    check_grab_on_focus_lost();
                     set_mouse_capture(false);
                     break;
                 case SDL_WINDOWEVENT_FOCUS_GAINED:
+#ifdef __ANDROID__
+                    printf("[APP] focus gained\n");
+#endif
                     g_focus_lost = false;
                     set_mouse_capture(true);
                     break;
             }
             break;
         case SDL_MOUSEMOTION:
-            input::handleMouseMotion(&event); 
+            input::handleMouseMotion(&event);
+            gos_touch::mouseUsed(&event);
+            break;
+        case SDL_FINGERDOWN:
+        case SDL_FINGERUP:
+        case SDL_FINGERMOTION:
+            gos_touch::handleEvent(&event);
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
             //input::handleMouseButton(&event);
+            gos_touch::mouseUsed(&event);
             break;
         case SDL_MOUSEWHEEL:
             input::handleMouseWheel(&event);
@@ -366,9 +531,14 @@ static void process_events( bool sample, bool reset ) {
 
     // VR controllers: every frame, so a quick press is held until sampled
     gos_xr::pollInput();
+    // the touch screen, the same way
+    gos_touch::poll();
 
     if(sample) {
         input::updateMouseState();
+        // a press on the screen keyboard is its key, not a click
+        gos_screen_keyboard::sample(g_logic_since_sample);
+        g_logic_since_sample = false;
         input::updateKeyboardState();
     }
 }
@@ -384,9 +554,11 @@ static void draw_screen( void )
     glCullFace(GL_FRONT);
     //CHECK_GL_ERROR;
     
-	const int viewport_w = Environment.drawableWidth;
-	const int viewport_h = Environment.drawableHeight;
-    glViewport(0, 0, viewport_w, viewport_h);
+    // the whole window, or on a phone the game's shape fitted into it (the
+    // glClears above take the bars to black)
+    int viewport[4];
+    gos_GetWindowViewport(viewport);
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 
     CHECK_GL_ERROR;
 
@@ -395,8 +567,10 @@ static void draw_screen( void )
     if(!hudResting)
         glClear( GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT );
 
-    // VR: wait for the headset's frame and find the eyes before drawing
+    // VR: wait for the headset's frame and find the eyes before drawing; a
+    // phone's tabletop: the newest camera image and where the phone is
     gos_xr::beginFrame();
+    gos_ar::beginFrame();
     gos_RendererBeginFrame();
     Environment.UpdateRenderers();
     gos_RendererEndFrame();
@@ -411,7 +585,7 @@ extern float frameRate;
 // Android has no shell, no working directory of ours and no HOME: run in the
 // app's files folder (where adb pushes the data), take the command line from
 // mc2args.txt there (format: utils/args_file.h) and log to mc2.log beside it.
-static void android_prepare(int& argc, char**& argv)
+static bool android_prepare(int& argc, char**& argv)
 {
     static std::vector<std::string> args;   // argv points into these
     static std::vector<char*> argvs;
@@ -431,8 +605,13 @@ static void android_prepare(int& argc, char**& argv)
     // cannot be set up: one that fails later, opening the device, gets no second try.
     setenv("SDL_AUDIODRIVER", "aaudio,openslES,android", 0);
 
+    // a full APK carries the game data: copied here on the first start
+    if(!android_data::install())
+        return false;
+    android_data::firstStartSettings();
+
     if(argc > 1)
-        return;
+        return true;
     // by full path: SDL resolves a relative one against the internal storage
     // folder and the APK assets, not the current directory
     const std::string argsPath = std::string(dir ? dir : ".") + "/mc2args.txt";
@@ -440,7 +619,7 @@ static void android_prepare(int& argc, char**& argv)
     char* text = (char*)SDL_LoadFile(argsPath.c_str(), &len);
     if(!text) {
         printf("[ANDROID] no %s, starting normally\n", argsPath.c_str());
-        return;
+        return true;
     }
     args = args_file::parse(std::string(text, len));
     SDL_free(text);
@@ -460,15 +639,34 @@ static void android_prepare(int& argc, char**& argv)
     for(int i = 1; i < argc; ++i)
         printf(" %s", argv[i]);
     printf("\n");
+    return true;
 }
 #endif
 
 #ifndef DISABLE_GAMEOS_MAIN
+// Every return from main. On Android, SDL's activity starts main again in
+// this process if the window comes back before the activity has finished
+// (SDLActivity.handleNativeState), over this run's globals: the game's sound
+// system outlives the audio engine, a crash at the first volume set. The
+// process ends instead.
+static int end_main(int code)
+{
+#ifdef __ANDROID__
+    printf("[APP] main ended: closing the process\n");
+    fflush(stdout);
+    fflush(stderr);
+    _exit(code);
+#endif
+    return code;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef __ANDROID__
-    android_prepare(argc, argv);
+    if(!android_prepare(argc, argv))
+        return end_main(1);
 #endif
+    gos_touch::init();
     //signal(SIGTRAP, SIG_IGN);
 
     // gather command line
@@ -491,11 +689,17 @@ int main(int argc, char** argv)
     // counted from gos_MarkGameplayStarted() (smoke runs, scripts/smoke.sh).
     // The game's own command-line parser ignores it.
     long autoexit_frames = 0;
+    // -suspendexit <frames>: after that many gameplay frames, act as if the
+    // app went into the background and the system closed it there (the
+    // game's AppSuspending, then quit), to test the resume save on a desktop
+    long suspendexit_frames = 0;
     const char* bench_csv = NULL;
     float bench_fov = 0.0f;
     for(int i=1;i<argc-1;++i) {
         if(0 == strcmp(argv[i], "-autoexit"))
             autoexit_frames = atol(argv[i+1]);
+        if(0 == strcmp(argv[i], "-suspendexit"))
+            suspendexit_frames = atol(argv[i+1]);
         if(0 == strcmp(argv[i], "-bench"))
             bench_csv = argv[i+1];
         if(0 == strcmp(argv[i], "-benchscenario"))
@@ -538,7 +742,7 @@ int main(int argc, char** argv)
     if(bench_fov < 0.0f || bench_fov >= 170.0f) {
         // tan(fov / 2) in the projection breaks down towards 180
         fprintf(stderr, "-benchfov %g: must be between 0 (off) and 170 degrees\n", bench_fov);
-        return 2;
+        return end_main(2);
     }
     if(g_bench) {
         gos_EnableBenchStages();
@@ -584,7 +788,7 @@ int main(int argc, char** argv)
         logic_wait += last_dt;
         bool run_logic = true;
         if(logic_step > 0.0 && stepped) {
-            run_logic = logic_wait >= logic_step;
+            run_logic = logic_wait >= logic_step && !gos_GameStepHeldBack();
             // the game's frameLength is 1 / frameRate: the time since its
             // last step, not since the last frame
             if(run_logic)
@@ -593,6 +797,17 @@ int main(int argc, char** argv)
 
         process_events(run_logic, input_used);
         input_used = run_logic;
+        // not another frame: after a lost GL context it would draw with a
+        // dead one
+        if(g_exit)
+            break;
+        // a frame drawn now would go to a surface Android has taken away
+        // (GL_OUT_OF_MEMORY on a Pixel 9); the next event poll blocks until
+        // the app is back
+        if(gos_IsInBackground()) {
+            input_used = false;
+            continue;
+        }
 
 		uint64_t logic_tick = timing::gettickcount();
         if(run_logic) {
@@ -602,6 +817,7 @@ int main(int argc, char** argv)
                 gos_RenderUpdateDebugInput();
             } else {
                 Environment.DoGameLogic();
+                g_logic_since_sample = true;
             }
         }
 
@@ -666,6 +882,13 @@ int main(int argc, char** argv)
                 bench_frames.push_back(s);
             }
         }
+        if(suspendexit_frames > 0 && frame_count >= suspendexit_frames && !g_exit) {
+            printf("[SUSPENDEXIT] after %ld gameplay frames\n", frame_count);
+            if(Environment.AppSuspending)
+                Environment.AppSuspending();
+            fflush(stdout);
+            g_exit = true;
+        }
         if(autoexit_frames > 0 && frame_count >= autoexit_frames) {
             // scripts/smoke.sh treats a missing [AUTOEXIT] line as a failure
             printf("[AUTOEXIT] %ld gameplay frames in %.1f s (%.1f fps)\n", frame_count,
@@ -680,6 +903,13 @@ int main(int argc, char** argv)
             fflush(stdout);
             g_exit = true;
         }
+    }
+
+    // A game that quit before -autoexit's frames (a won -mission run) still
+    // reports its end state, for smoke.sh --deterministic
+    if(autoexit_frames > 0 && frame_count < autoexit_frames && g_fixed_step && g_have_state) {
+        printf("[STATEHASH] %08x\n", (unsigned)g_last_state);
+        fflush(stdout);
     }
 
     // stop sampling before the CSV write and shutdown
@@ -713,6 +943,6 @@ int main(int argc, char** argv)
 
     Environment.TerminateGameEngine();
 
-    return g_exit_code;
+    return end_main(g_exit_code);
 }
 #endif // DISABLE_GAMEOS_MAIN

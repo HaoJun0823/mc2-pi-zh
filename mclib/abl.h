@@ -34,6 +34,15 @@
 
 #define	DEBUGGING
 
+// The limits the game starts the ABL VM with (initABL in code/ablmc2.cpp):
+// MechCommander Omnitech 6.28's, from its initABL, twice stock's (20479,
+// 102400, 200, 100). Fan campaigns built for Omnitech declare more than 100
+// static variables in one mission script.
+#define	ABL_RUNTIME_STACK_SIZE		40958
+#define	ABL_MAX_CODE_BUFFER_SIZE	204800
+#define	ABL_MAX_REGISTERED_MODULES	400
+#define	ABL_MAX_STATIC_VARIABLES	200
+
 void ABLi_init (unsigned long runtimeStackSize, // = 20480,
 				unsigned long maxCodeBufferSize, // = 10240,
 				unsigned long maxRegisteredModules, // = 200,
@@ -125,10 +134,16 @@ float ABLi_popReal (void);
 bool ABLi_popBoolean (void);
 float ABLi_popIntegerReal (void);
 long ABLi_popAnything (ABLStackItem* value);
+// After a pop: true if the call passed another argument (optional
+// parameters, "|" in the registered list).
+bool ABLi_moreParams (void);
 
 char* ABLi_popCharPtr (void);
 int* ABLi_popIntegerPtr (void);
 float* ABLi_popRealPtr (void);
+// Size in bytes of the variable the last ABLi_popIntegerPtr / ABLi_popRealPtr
+// named (a whole array, even when an element of it was passed)
+long ABLi_lastPointerSize (void);
 char* ABLi_popBooleanPtr (void);
 
 void ABLi_pushInteger (int value);

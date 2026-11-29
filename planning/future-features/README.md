@@ -17,7 +17,9 @@ When a feature is built, delete its file here and record it in `planning/PROGRES
 
 Studies written so far: `VR-TABLETOP.md`, `SOUND-POSITIONAL.md`,
 `NETWORKING.md`, `MOD-COMPAT.md`, `GPU-BENCHMARK.md`, `PI-RENDER-PERF.md`,
-`UI-SMOKE.md`, `OPEN-WORLD.md`.
+`UI-SMOKE.md`, `OPEN-WORLD.md`, `MOBILE.md`, `AR-PHONE.md`,
+`MISSION-AUTHORING.md`.
+`UI-SMOKE.md`, `OPEN-WORLD.md`, `MOBILE.md`, `AR-TABLETOP.md`.
 
 Candidates mentioned so far (no files yet): movie playback and compressed TGA
 loading (alariq `TODO` item 4).

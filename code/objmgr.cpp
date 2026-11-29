@@ -1020,7 +1020,7 @@ void GameObjectManager::loadTerrainObjects (PacketFile* terrainFile,
 	{
 		if ((turrets[i]->parentId != 0xffffffff) && (turrets[i]->parentId != 0)) 
 		{
-			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((turrets[i]->parentId>>16),(turrets[i]->parentId & 0x0000ffff));
+			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((turrets[i]->parentId>>16),(turrets[i]->parentId & 0x0000ffff), BUILDING);
 			if (controlBuilding && !controlBuilding->getFlag(OBJECT_FLAG_CONTROLBUILDING)) 
 			{
 				controlBuilding->setFlag(OBJECT_FLAG_CAPTURABLE, true);
@@ -1043,7 +1043,7 @@ void GameObjectManager::loadTerrainObjects (PacketFile* terrainFile,
 	{
 		if ((gates[i]->parentId != 0xffffffff) && (gates[i]->parentId != 0))
 		{
-			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((gates[i]->parentId>>16),(gates[i]->parentId & 0x0000ffff));
+			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((gates[i]->parentId>>16),(gates[i]->parentId & 0x0000ffff), BUILDING);
 			if (controlBuilding && !controlBuilding->getFlag(OBJECT_FLAG_CONTROLBUILDING)) 
 			{
 				controlBuilding->setFlag(OBJECT_FLAG_CONTROLBUILDING, true);
@@ -1262,12 +1262,17 @@ void GameObjectManager::addObject (ObjDataLoader *objData, long& curTerrainObjec
 				((TerrainObjectPtr)obj)->calcCellFootprint(pos);
 				if (obj->getObjectClass() == BUILDING) {
 					if (objType->getSubType() == BUILDING_SUBTYPE_WALL) {
+						bool recorded = false;
 						for (long i = 0; i < tempNumSpecialAreas; i++)
 							if (tempSpecialAreaFootPrints[i].cellPositionRow == cellRow)
 								if (tempSpecialAreaFootPrints[i].cellPositionCol == cellCol) {
 									((BuildingPtr)obj)->calcSubAreas(tempSpecialAreaFootPrints[i].numCells, tempSpecialAreaFootPrints[i].cells);
+									recorded = true;
 									break;
 								}
+						// no record: destroyed, it would open nothing
+						if (!recorded)
+							((BuildingPtr)obj)->setCellsCoveredOnly(pos);
 						((BuildingPtr)obj)->closeSubAreas();
 						}
 					else if (objType->getSubType() == BUILDING_SUBTYPE_LANDBRIDGE) {
@@ -1302,11 +1307,21 @@ void GameObjectManager::addObject (ObjDataLoader *objData, long& curTerrainObjec
 						}
 					}
 					((GatePtr)obj)->setTeamId(obj->getTeamId(), true);
+					// A gate the mission starts destroyed (setDamage above) never runs
+					// Gate::destroyGate: leave it as that would, rubble locked open and
+					// not gate cells, so pathing treats it as a gate blown in play.
+					bool destroyedGate = obj->isDestroyed();
 					short* curCoord = ((GatePtr)obj)->cellsCovered;
 					for (int i = 0; i < ((GatePtr)obj)->numCellsCovered; i++) {
 						long r = *curCoord++;
 						long c = *curCoord++;
-						GameMap->setGate(r, c, true);
+						GameMap->setGate(r, c, !destroyedGate);
+					}
+					if (destroyedGate) {
+						((GatePtr)obj)->setLockedOpen();
+						((GatePtr)obj)->opened = true;
+						((GatePtr)obj)->closed = ((GatePtr)obj)->closing = ((GatePtr)obj)->opening = false;
+						obj->setFlag(OBJECT_FLAG_TANGIBLE, false);
 					}
 				}
 			}
@@ -2175,7 +2190,7 @@ GameObjectPtr GameObjectManager::findByBlockVertex (long blockNum, long vertex) 
 
 //---------------------------------------------------------------------------
 
-GameObjectPtr GameObjectManager::findByCellPosition (long row, long col) 
+GameObjectPtr GameObjectManager::findByCellPosition (long row, long col, long objectClass)
 {
 	//-------------------------------------------------------------------------------------
 	// Must implement for Linkage code.  10/20/99 -fs
@@ -2185,7 +2200,7 @@ GameObjectPtr GameObjectManager::findByCellPosition (long row, long col)
 	for (long objIndex = 1; objIndex <= numObjects; objIndex++)
 	{
 		GameObjectPtr obj = objList[objIndex];
-		if (obj->getExists())
+		if (obj->getExists() && ((objectClass < 0) || (obj->getObjectClass() == objectClass)))
 		{
 			int cellR, cellC;
 			objList[objIndex]->getCellPosition(cellR,cellC);
@@ -3508,6 +3523,7 @@ long GameObjectManager::Load (PacketFilePtr file, long packetNum)
 			//We have a BattleMech.
 			MechData data;
 			file->readPacket(packetNum,(MemoryPtr)(&data));
+			restoreLoadedVtables(&data);
 			packetNum++;
 
 			BattleMechPtr obj = new BattleMech; 
@@ -3535,6 +3551,7 @@ long GameObjectManager::Load (PacketFilePtr file, long packetNum)
 			//We have a groundVehicle.
 			GroundVehicleData data;
 			file->readPacket(packetNum,(MemoryPtr)(&data));
+			restoreLoadedVtables(&data);
 			packetNum++;
 
 			GroundVehiclePtr obj = new GroundVehicle; 
@@ -3621,7 +3638,7 @@ long GameObjectManager::Load (PacketFilePtr file, long packetNum)
 	{
 		if ((turrets[i]->parentId != 0xffffffff) && (turrets[i]->parentId != 0)) 
 		{
-			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((turrets[i]->parentId>>16),(turrets[i]->parentId & 0x0000ffff));
+			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((turrets[i]->parentId>>16),(turrets[i]->parentId & 0x0000ffff), BUILDING);
 			if (controlBuilding && !controlBuilding->getFlag(OBJECT_FLAG_CONTROLBUILDING)) 
 			{
 				controlBuilding->setFlag(OBJECT_FLAG_CAPTURABLE, true);
@@ -3644,7 +3661,7 @@ long GameObjectManager::Load (PacketFilePtr file, long packetNum)
 	{
 		if ((gates[i]->parentId != 0xffffffff) && (gates[i]->parentId != 0))
 		{
-			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((gates[i]->parentId>>16),(gates[i]->parentId & 0x0000ffff));
+			BuildingPtr controlBuilding = (BuildingPtr)ObjectManager->findByCellPosition((gates[i]->parentId>>16),(gates[i]->parentId & 0x0000ffff), BUILDING);
 			if (controlBuilding && !controlBuilding->getFlag(OBJECT_FLAG_CONTROLBUILDING)) 
 			{
 				controlBuilding->setFlag(OBJECT_FLAG_CONTROLBUILDING, true);

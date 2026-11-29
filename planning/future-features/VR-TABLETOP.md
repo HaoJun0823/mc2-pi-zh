@@ -203,9 +203,11 @@ Rejected for a first version:
 
 ## Things that assume a flat screen
 
-- **Sky dome:** keep in mode 1, drop on the tabletop.
+- **Sky dome:** keep in mode 1, drop on the tabletop. It is an open ring, not a
+  dome; `vr-edge-fade` moves it round the camera and fades its ends.
 - **Distance haze:** keep in mode 1, but today's haze does not reach the
-  terrain window's edge at a headset-wide FOV (Phase 0); on the tabletop it
+  terrain window's edge at a headset-wide FOV (Phase 0; mode 1 now has its
+  own fade, `mclib/vr_edge_fade.h`); on the tabletop it
   needs a table-edge treatment instead (see open questions).
 - **Letterbox, fades, compass:** move to the interface panel or drop.
 - **Culling:** `cosHalfFOV` and the screen-rect test in `recalcBounds` stay on
@@ -760,8 +762,18 @@ mouse and keyboard inside GameOS, so the game's input code is unchanged:
 - **Buttons** (remapped 2026-11-02, for what is used mid-fight; pointing at
   small HUD buttons is the slow part in a headset): held while the other hand
   clicks, B waypoints (Ctrl), X run (Space), Y jump (J), left stick click force
-  fire (F). Right stick click selects the visible units (E); the left menu
-  button is Escape (pause menu). This gives up Shift (add to a selection) and
+  fire (F). Right stick click selects the visible units (E, on release);
+  double clicked it selects the next force group, held 0.5 s it makes the
+  selection a new group, and with X held it selects the previous group
+  (2026-11-13, `vr_controls::pressEvents` / `chordPress`, sending grave with
+  Shift or Ctrl; X's Space is held back once it is a chord's modifier). With Y
+  held it opens multiplayer chat (Return, 2026-11-23; Y's J is held back the
+  same way), and the screen keyboard shows for the message. Each
+  such key is held, with its own Shift, until the game reads the keyboard
+  (`vr_controls::TapQueue`), and the camera keys pause meanwhile. The Quest sends the default
+  keys (grave with Shift or Ctrl), so rebinding those commands in the
+  options leaves the controller without them. The
+  left menu button is Escape (pause menu). This gives up Shift (add to a selection) and
   Alt (the mouse moving the camera); turning still sends Shift by itself, and
   the game matches modifiers exactly, so a command held while turning waits for
   the turn to end. The stick pans with B held: Ctrl + arrow rotates the light in
@@ -806,6 +818,9 @@ mouse and keyboard inside GameOS, so the game's input code is unchanged:
   shape keeps the game camera's 115.6 degrees. The 3664 is very likely the options
   screen: SDL lists only that mode on the headset, and a file with no size had it
   after a run in which the options screen was opened and left (not traced further).
+  **Correction (2026-11-10):** until `vr-hud-frame`, the window's *frame* was
+  also 800x600 (see "The interface's three sizes" below), so "800x600 is
+  too coarse" mixed the layout with a frame bug.
 - **Pointing at buildings.** `vrPickWorld` tested the ground and movers only, so
   a ray meeting a wall went on to the ground behind it, and a name showed only
   when that point was still on the building on the game camera's screen (about
@@ -951,6 +966,39 @@ Not done in this slice:
   battle. If that annoys, keep the HUD's heading at the world's forward and
   let A change only height and distance.
 - Not yet run in the headset (see `HARDWARE-TESTS.md`).
+
+## The interface's three sizes (2026-11-10)
+
+"The HUD's resolution" means three different things, and mixing them up cost a
+day: small text was blamed on the layout when it was the frame. In a headset:
+
+| Size | Where | Sets | Quest 2 now |
+|---|---|---|---|
+| **Layout**: the game screen the interface is laid out on | `Environment.screenWidth/Height`, from `options.cfg` through `vr_eye::fitInterfaceResolution` | how large text and buttons are *on the panel* (a 1280 layout's text is a smaller share of the panel than an 800 layout's) | 1280x960 |
+| **Frame**: the pixels the interface is drawn into, copied to the panel | `Environment.drawableWidth/Height`, the window's surface (`gosRenderer::handleEvents`, `gos_xr::present`) | how *sharp* it is; not its layout or size | 3664x1920, the headset's surface |
+| **Panel**: the quad in the world | `MC2_XR_HUD=distance,degrees,width`, button A + left stick, for the HUD's 1280 layout; any other layout's panel is scaled by its width (`vr_eye::panelWidth`), height from the layout's shape (`quadHeight`) | how large *everything* on it looks | 2.0 m wide for the HUD, 1.25 m for an 800x600 menu, 1.5 m away |
+
+- `ResolutionX/Y` in `options.cfg` is only an input to the layout: the log line
+  `[VR] saved resolution AxB: the interface runs at CxD` reports the layout.
+  It is not the frame.
+- `[XR] the window's frame is now AxB (was CxD)` reports the frame. Before
+  `vr-hud-frame` the frame was the layout's requested size (SDL reported
+  whatever it was asked for; Android kept the surface at 3664x1920) until a
+  headset off and on, so the same layout looked blurred, then sharp.
+- To make text larger: a smaller layout (1024x768) or a wider panel. To make
+  it sharper: more frame pixels. These are independent.
+- Menus do not go through the layout fit: they run at the front end's own size
+  (800x600 on stock data, 1280x1024 on Omnitech's), and the results screens at
+  800x600 (1024x768 on Omnitech). Their layouts are fixed pixel positions for
+  that size and their art and fonts are bitmaps made for it, so the size cannot
+  simply be raised. Until `vr-interface-scale` (2026-11-11) every screen filled
+  the same 2.0 m panel, so an 800x600 menu's pixels were 1.6 times as large as
+  the HUD's: coarser, with larger text. Now a layout pixel is the same size on
+  every screen and the panel follows the layout's width.
+- The frame's pixels cost GPU time each time the interface is redrawn. Quest 2,
+  mc2_19 bench at FogPos 75, alternated twice: 3664x1920 frame 70.2 / 69.9 fps,
+  800x600 70.0 / 70.1 fps; render, interface (0.14 ms both) and headset wait
+  within run-to-run noise. No measurable cost.
 
 ## Open questions
 

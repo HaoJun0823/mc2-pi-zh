@@ -213,7 +213,7 @@ long LogisticsMissionInfo::init( FitIniFile& file )
 				if ( NO_ERR != missionFile.open( (char*)(const char*)path ) )
 				{
 					char errorStr[256];
-					sprintf( errorStr, "couldn't open file %s", fileName );
+					snprintf(errorStr,sizeof(errorStr), "couldn't open file %s", fileName );
 					Assert( 0, 0, errorStr );
 					continue;
 				}
@@ -536,6 +536,13 @@ void LogisticsMissionInfo::readMissionInfo( FitIniFile& file, LogisticsMissionIn
 
 	if ( NO_ERR != file.readIdBoolean("ArtilleryPieceEnabledDefault", pInfo->enableArtilleryPiece) )
 		pInfo->enableArtilleryPiece = 0;
+
+	// wolfman-MC2X's own support units; on unless the mission says otherwise
+	for ( int i = 0; i < mc2xsupport::kSwitchCount; i++ )
+	{
+		if ( NO_ERR != file.readIdBoolean( mc2xsupport::switchKey( (mc2xsupport::Switch)i ), pInfo->enableMC2XSupport[i] ) )
+			pInfo->enableMC2XSupport[i] = true;
+	}
 }
 
 long LogisticsMissionInfo::load( FitIniFile& file )
@@ -839,7 +846,7 @@ long LogisticsMissionInfo::setNextMission( const char* missionName )
 			if ( NO_ERR != missionFile.open( (char*)(const char*)path ) )
 			{
 				char errorStr[256];
-				sprintf( errorStr, "couldn't open file %s", missionName );
+				snprintf(errorStr,sizeof(errorStr), "couldn't open file %s", missionName );
 				Assert( 0, 0, errorStr );
 				return -1;
 			}
@@ -968,7 +975,7 @@ void LogisticsMissionInfo::setSingleMission( const char* missionFileName )
 	if ( NO_ERR != missionFile.open( (char*)(const char*)path ) )
 	{
 		char errorStr[256];
-		sprintf( errorStr, "couldn't open file %s", missionName );
+		snprintf(errorStr,sizeof(errorStr), "couldn't open file %s", missionName );
 		Assert( 0, 0, errorStr );
 		return;
 	}
@@ -1471,6 +1478,14 @@ bool	LogisticsMissionInfo::canHaveSalavageCraft()
 	MissionGroup* pGroup = &groups[currentStage]; 
 	return pGroup->infos[currentMission]->enableSalavageCraft;
 
+}
+
+bool LogisticsMissionInfo::canHaveMC2XSupport( int missionSwitch )
+{
+	if ( missionSwitch < 0 || missionSwitch >= mc2xsupport::kSwitchCount )
+		return false;
+	MissionGroup* pGroup = &groups[currentStage];
+	return pGroup->infos[currentMission]->enableMC2XSupport[missionSwitch];
 }
 
 bool LogisticsMissionInfo::canHaveRepairTruck()

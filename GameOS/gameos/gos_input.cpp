@@ -3,11 +3,12 @@
 #include <assert.h>
 #include "gos_input.h"
 #include "utils/input_latch.h"
+#include "utils/screen_fit.h"
 
 static input::MouseInfo g_mouse_info;
 static input::KeyboardInfo g_keyboard_info;
 
-// the VR controllers' pointer and keys (setVirtualPointer, setVirtualKey),
+// the VR controllers' or touch screen's pointer and keys (setVirtualPointer, setVirtualKey),
 // latched between samples
 static struct {
     bool active;
@@ -17,6 +18,8 @@ static struct {
 } g_virtual_mouse;
 static const int NUM_VIRTUAL_KEYS = 512;
 static InputLatch g_virtual_keys[NUM_VIRTUAL_KEYS];
+static uint32_t g_keyboard_samples = 0;
+static float g_virtual_wheel = 0.0f;
 
 namespace input {
 
@@ -63,11 +66,21 @@ static int sdl2idx(int button) {
 void handleMouseMotion(const SDL_Event* event) {
     assert(event);
 
+    // SDL's coordinates are window points; the game's pointer is in drawable
+    // pixels, as touch is (gos_touch.cpp). They differ on a high-DPI window:
+    // a Retina Mac kept the cursor to the top-left quarter (issue #185)
+    int ww = 0, wh = 0, dw = 0, dh = 0;
+    SDL_Window* window = SDL_GetWindowFromID(event->motion.windowID);
+    if(window) {
+        SDL_GetWindowSize(window, &ww, &wh);
+        SDL_GL_GetDrawableSize(window, &dw, &dh);
+    }
+
     MouseInfo* mi = &g_mouse_info;
-    mi->x_ = (float)event->motion.x;
-    mi->y_ = (float)event->motion.y;
-    mi->rel_x_ = (float)event->motion.xrel;
-    mi->rel_y_ = (float)event->motion.yrel;
+    mi->x_ = screen_fit::windowToDrawable((float)event->motion.x, ww, dw);
+    mi->y_ = screen_fit::windowToDrawable((float)event->motion.y, wh, dh);
+    mi->rel_x_ = screen_fit::windowToDrawable((float)event->motion.xrel, ww, dw);
+    mi->rel_y_ = screen_fit::windowToDrawable((float)event->motion.yrel, wh, dh);
 }
 
 void handleMouseButton(const SDL_Event* event) {
@@ -124,6 +137,8 @@ void updateMouseState() {
         mi->y_ = g_virtual_mouse.y;
     }
     g_virtual_mouse.was_active = g_virtual_mouse.active;
+    mi->wheel_vert_ += g_virtual_wheel;
+    g_virtual_wheel = 0.0f;
     int buttons[] = {SDL_BUTTON_LEFT, SDL_BUTTON_MIDDLE, SDL_BUTTON_RIGHT, SDL_BUTTON_X1, SDL_BUTTON_X2 };
 
     for(unsigned int b=0; b < sizeof(buttons)/sizeof(buttons[0]); ++b) {
@@ -173,6 +188,7 @@ void updateKeyboardState() {
     assert(array_len <= sizeof(ki->last_state_)/sizeof(ki->last_state_[0]));
 
     ki->first_pressed_ = -1;
+    ++g_keyboard_samples;
 
     for(int i=0; i<array_len; ++i) {
 
@@ -199,7 +215,7 @@ void updateKeyboardState() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-// VR controllers
+// VR controllers and the touch screen
 //
 
 void setVirtualPointer(float x, float y, uint32_t buttons) {
@@ -209,9 +225,30 @@ void setVirtualPointer(float x, float y, uint32_t buttons) {
     g_virtual_mouse.buttons.set(buttons);
 }
 
+bool moveVirtualPointer(float x, float y) {
+    if(!g_virtual_mouse.active)
+        return false;
+    g_virtual_mouse.x = x;
+    g_virtual_mouse.y = y;
+    return true;
+}
+
 void clearVirtualPointer() {
     g_virtual_mouse.active = false;
     g_virtual_mouse.buttons.set(0);
+}
+
+void hideButton(int index) {
+    if(index >= 0 && index < MouseInfo::NUM_BUTTONS)
+        g_mouse_info.button_state_[index] = KS_FREE;
+}
+
+uint32_t keyboardSamples() {
+    return g_keyboard_samples;
+}
+
+void addVirtualWheel(float steps) {
+    g_virtual_wheel += steps;
 }
 
 void setVirtualKey(int scancode, bool down) {

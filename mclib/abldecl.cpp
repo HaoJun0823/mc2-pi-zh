@@ -55,6 +55,7 @@ extern TokenCodeType		statementStartList[];
 extern long					eternalOffset;
 extern long					NumStaticVariables;
 extern long					MaxStaticVariables;
+extern long					MaxEternalVariables;
 extern long*				StaticVariablesSizes;
 extern long*				EternalVariablesSizes;
 extern ABLModulePtr			CurLibrary;
@@ -241,7 +242,9 @@ void doConst (SymTableNodePtr constantIdPtr) {
 			if (sign == TKN_PLUS)
 				constantIdPtr->defn.info.constant.value.integer = curLiteral.value.integer;
 			else
-				constantIdPtr->defn.info.constant.value.integer = -(curLiteral.value.integer);
+				// through unsigned: -2147483648 scans as INT_MIN, whose int negation
+				// overflows; this wraps it back to INT_MIN, as x86 did
+				constantIdPtr->defn.info.constant.value.integer = (int)(0u - (unsigned int)curLiteral.value.integer);
 			constantIdPtr->typePtr = setType(IntegerTypePtr);
 			}
 		else {
@@ -260,11 +263,14 @@ void doConst (SymTableNodePtr constantIdPtr) {
 			syntaxError(ABL_ERR_SYNTAX_UNDEFINED_IDENTIFIER);
 		else if (idPtr->defn.key != DFN_CONST)
 			syntaxError(ABL_ERR_SYNTAX_NOT_A_CONSTANT_IDENTIFIER);
+		// the constant being defined ("LIMIT = LIMIT") has no type yet
+		else if (!idPtr->typePtr)
+			syntaxError(ABL_ERR_SYNTAX_INVALID_CONSTANT);
 		else if (idPtr->typePtr == IntegerTypePtr) {
 			if (sign == TKN_PLUS)
 				constantIdPtr->defn.info.constant.value.integer = idPtr->defn.info.constant.value.integer;
 			else
-				constantIdPtr->defn.info.constant.value.integer = -(idPtr->defn.info.constant.value.integer);
+				constantIdPtr->defn.info.constant.value.integer = (int)(0u - (unsigned int)idPtr->defn.info.constant.value.integer);
 			constantIdPtr->typePtr = setType(IntegerTypePtr);
 			}
 		else if (idPtr->typePtr == CharTypePtr) {
@@ -369,6 +375,12 @@ TypePtr doType (void) {
 				return(NULL);
 				}
 			else if (idPtr->defn.key == DFN_TYPE) {
+				// a type used in its own definition ("type T = T;") has no
+				// type yet: identifierType would hand back NULL
+				if (idPtr->typePtr == NULL) {
+					syntaxError(ABL_ERR_SYNTAX_NOT_A_TYPE_IDENTIFIER);
+					return(NULL);
+				}
 				//----------------------------------------------------------
 				// NOTE: Array types should be parsed in this case if a left
 				// bracket follows the type identifier.
@@ -541,6 +553,10 @@ TypePtr enumerationType (void) {
 
 //***************************************************************************
 
+// bytes in one ABL array; the largest in stock, MC2X and Omnitech scripts is
+// about 1K, and 5000 eternal arrays at the cap stay within a few hundred MB
+const long long MAX_ABL_ARRAY_SIZE = 1 << 16;
+
 long arraySize (TypePtr typePtr) {
 
 	if (typePtr->info.array.elementTypePtr->size == 0)
@@ -551,8 +567,17 @@ long arraySize (TypePtr typePtr) {
 		// open arrays must be open at the end...
 		typePtr->size = typePtr->info.array.elementTypePtr->size;
 		}
-	else
-		typePtr->size = typePtr->info.array.elementCount * typePtr->info.array.elementTypePtr->size;
+	else {
+		//--------------------------------------------------------------
+		// The count comes from the script, and an integer literal wraps
+		// to 32 bits, so a negative or huge one must not reach the
+		// allocator.
+		long long size = (long long)typePtr->info.array.elementCount * typePtr->info.array.elementTypePtr->size;
+		// syntaxError does not return
+		if ((typePtr->info.array.elementCount < 0) || (size > MAX_ABL_ARRAY_SIZE))
+			syntaxError(ABL_ERR_SYNTAX_INTEGER_OUT_OF_RANGE);
+		typePtr->size = (long)size;
+	}
 	return(typePtr->size);
 }
 
@@ -655,6 +680,10 @@ void varOrFieldDeclarations (SymTableNodePtr routineIdPtr, long offset) {
 						idPtr->defn.info.data.offset = offset++;
 						break;
 					case VAR_TYPE_ETERNAL: {
+						// EternalVariablesSizes holds MaxEternalVariables, and the
+						// eternals sit at the bottom of the runtime stack
+						if ((eternalOffset >= MaxEternalVariables) || (stack + eternalOffset >= stackLimit))
+							syntaxError(ABL_ERR_SYNTAX_TOO_MANY_ETERNAL_VARS);
 						idPtr->defn.info.data.offset = eternalOffset;
 						//-----------------------------------
 						// Initialize the variable to zero...

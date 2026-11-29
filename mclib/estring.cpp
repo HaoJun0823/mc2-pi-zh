@@ -473,8 +473,11 @@ void EString::Insert( int Start_Index, const EChar* p_String )
 		}
 		
 		// use memmove in case we are recycling a buffer.
-		memmove( m_pBuffer->Data(), p_Tmp->Data(), Start_Index * sizeof ( EChar ) );
-		memmove( m_pBuffer->Data() + (Start_Index + Length), p_Tmp->Data() + (Start_Index),
+		// (an empty string's data can be null, and memmove must not be given that)
+		if ( Start_Index > 0 )
+			memmove( m_pBuffer->Data(), p_Tmp->Data(), Start_Index * sizeof ( EChar ) );
+		if ( p_Tmp->m_Data_Length > Start_Index )
+			memmove( m_pBuffer->Data() + (Start_Index + Length), p_Tmp->Data() + (Start_Index),
 					(p_Tmp->m_Data_Length - Start_Index) * sizeof (EChar) );
 		// write the string last in case we are writing over an old buffer
 		memcpy( m_pBuffer->Data() + Start_Index, p_String, Length * sizeof( EChar ) );
@@ -837,7 +840,8 @@ void EString::Format( const EChar* p_Str, ... )
 	// make sure noone else is using this buffer
 	ChecEBuffer();
 	
-	if ( Max_Len > m_pBuffer->m_Alloc_Length )
+	// the buffer holds m_Alloc_Length chars; the result needs Max_Len + 1
+	if ( Max_Len >= m_pBuffer->m_Alloc_Length )
 	{
 		m_pBuffer->Release();
 		Alloc( Max_Len + 1 );
@@ -1526,7 +1530,8 @@ void EString::Format( const char* p_Str, ... )
 	// make sure noone else is using this buffer
 	ChecEBuffer();
 	
-	if ( Max_Len > m_pBuffer->m_Alloc_Length )
+	// the buffer holds m_Alloc_Length chars; the result needs Max_Len + 1
+	if ( Max_Len >= m_pBuffer->m_Alloc_Length )
 	{
 		m_pBuffer->Release();
 		Alloc( Max_Len + 1 );

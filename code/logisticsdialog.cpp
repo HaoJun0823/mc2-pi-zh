@@ -19,6 +19,10 @@ LogisticsDialog.cpp			: Implementation of the LogisticsDialog component.
 #include"missionbriefingscreen.h"
 #include"sounds.h"
 #include"gamesound.h"
+#include<utils/str_bounded.h>
+#include"ffile.h"
+#include<set>
+#include<string>
 
 // A headset has no keyboard, so a save or a variant starts with a name nobody
 // has used, and OK works straight away. A name in the list can still be picked
@@ -527,6 +531,9 @@ void LogisticsSaveDialog::beginLoad(bool bSkipSaveScan)
 {
 	beginFadeIn( 0 );
 	edits[0].setFocus(true);
+	// a game is picked from the list: no screen keyboard (VR) until the name
+	// field is clicked
+	gos_TouchTextInputClose();
 	status = RUNNING;
 	bPromptOverwrite = 0;
 	bDeletePrompt = 0;
@@ -592,6 +599,18 @@ void LogisticsSaveDialog::beginCampaign()
 }
 
 
+// An entry as tall as its text: a name wider than the list (MC2X's "Test
+// Mission Collection") wraps, and in an entry of the layout's height it
+// was drawn over the next one. Never shorter than the layout's height.
+static void addGameEntry( aListBox& list, aLocalizedListItem* entry )
+{
+	const float layoutHeight = entry->height();
+	entry->sizeToText();
+	if ( entry->height() < layoutHeight )
+		entry->resize( (long)entry->width(), (long)layoutHeight );
+	list.AddItem( entry );
+}
+
 void LogisticsSaveDialog::initDialog( const char* path, bool bCampaign )
 {
 	gameListBox.removeAllItems( true );
@@ -640,7 +659,7 @@ void LogisticsSaveDialog::initDialog( const char* path, bool bCampaign )
 				{
 					pEntry->setHiddenText( findResult.cFileName );
 					pEntry->setColor( edits[0].getColor() );
-					gameListBox.AddItem( pEntry );
+					addGameEntry( gameListBox, pEntry );
 				}
 				else
 					delete pEntry;		// was leaked for every rejected save
@@ -668,7 +687,7 @@ void LogisticsSaveDialog::initDialog( const char* path, bool bCampaign )
 
 			pEntry->setHiddenText( "campaign" );
 			pEntry->setColor( edits[0].getColor() );
-			gameListBox.AddItem( pEntry );
+			addGameEntry( gameListBox, pEntry );
 		}
 
 		path.init(campaignPath, "tutorial", ".fit" );
@@ -684,7 +703,45 @@ void LogisticsSaveDialog::initDialog( const char* path, bool bCampaign )
 
 			pEntry->setHiddenText( "tutorial" );
 			pEntry->setColor( edits[0].getColor() );
-			gameListBox.AddItem( pEntry );
+			addGameEntry( gameListBox, pEntry );
+		}
+
+		// Any other campaign kept only in a fast file: wolfman-MC2X ships its
+		// campaigns in mission.fst. Stock and Omnitech FSTs hold only the two
+		// above; one also on disk was listed by the search.
+		std::set<std::string> listed;
+		const size_t folderLength = strlen( campaignPath );
+		for ( long f = 0; f < numFastFiles; f++ )
+		{
+			if ( !fastFiles || !fastFiles[f] )
+				continue;
+			const FILE_HANDLE* entries = fastFiles[f]->getFilesInfo();
+			for ( long i = 0; entries && i < fastFiles[f]->getNumFiles(); i++ )
+			{
+				const char* entryName = entries[i].pfe ? entries[i].pfe->name : NULL;
+				if ( !entryName || S_strnicmp( entryName, campaignPath, folderLength ) != 0 )
+					continue;
+				const char* base = entryName + folderLength;
+				const size_t baseLength = strlen( base );
+				if ( baseLength <= 4 || baseLength >= 128 || strchr( base, '/' ) || S_stricmp( base + baseLength - 4, ".fit" ) != 0 )
+					continue;
+				std::string name( base, baseLength - 4 );
+				S_strlwr( &name[0] );
+				if ( name == "campaign" || name == "tutorial" || !listed.insert( name ).second )
+					continue;
+				path.init( campaignPath, name.c_str(), ".fit" );
+				if ( fileExists( path, FILE_ON_DISK ) )
+					continue;
+
+				aLocalizedListItem* pEntry = new aLocalizedListItem();
+				*pEntry = s_instance->templateItem;
+				char campaignName[1024];
+				readCampaignNameFromFile( name.c_str(), campaignName, 1023 );
+				pEntry->setText( campaignName );
+				pEntry->setHiddenText( name.c_str() );
+				pEntry->setColor( edits[0].getColor() );
+				addGameEntry( gameListBox, pEntry );
+			}
 		}
 
 		path.init(campaignPath, "merc", ".fit" );
@@ -716,8 +773,8 @@ bool LogisticsSaveDialog::isCorrectVersionSaveGame( char* fileName )
 	if ( NO_ERR != file.open( (char*)(const char*)path, READ, 50, do_not_make_lower))
 	{
 		char errorStr[256];
-		sprintf( errorStr, "couldn't open file %s", (const char*)path );
-		STOP((errorStr));
+		snprintf(errorStr,sizeof(errorStr), "couldn't open file %s", (const char*)path );
+		STOP(("%s", errorStr));
 	}
 
 	
@@ -743,7 +800,7 @@ void LogisticsSaveDialog::readCampaignNameFromFile( const char* fileName, char* 
 	if ( NO_ERR != file.open( (char*)(const char*)path ) )
 	{
 		char errorStr[256];
-		sprintf( errorStr, "couldn't open file %s", (const char*)path );
+		snprintf(errorStr,sizeof(errorStr), "couldn't open file %s", (const char*)path );
 		Assert( 0, 0, errorStr );
 	}
 
@@ -1018,7 +1075,7 @@ void LogisticsSaveDialog::updateMissionInfo()
 		long cBills;
 		file.readIdLong( "CBills", cBills );
 		cLoadString( IDS_DIALOG_CBILLS, tmp2, 255 );
-		sprintf( tmp, tmp2, cBills );
+		snprintf(tmp,sizeof(tmp), tmp2, cBills );
 		strcat( real, tmp );
 		strcat( real, "\n" );
 
@@ -1030,7 +1087,7 @@ void LogisticsSaveDialog::updateMissionInfo()
 
 
 		cLoadString( IDS_DIALOG_TIME, tmp2, 255 );
-		sprintf( tmp, tmp2, dateStr, timeStr  );
+		snprintf(tmp,sizeof(tmp), tmp2, dateStr, timeStr  );
 		strcat( real, tmp );
 
 
@@ -1183,7 +1240,7 @@ int	LogisticsSaveDialog::handleMessage( unsigned long what, unsigned long who )
 			char str[256];
 			cLoadString( IDS_DIALOG_OVERWRITE_PROMPT, str, 255 );
 			char promptString[256];
-			sprintf( promptString, str, (const char*)selectedName );
+			snprintf(promptString,sizeof(promptString), str, (const char*)selectedName );
 			LogisticsOKDialog::instance()->setText( IDS_DIALOG_QUIT_PROMPT,
 				IDS_DIALOG_NO, IDS_DIALOG_YES );
 			LogisticsOKDialog::instance()->setText( promptString );
@@ -1232,7 +1289,7 @@ int	LogisticsSaveDialog::handleMessage( unsigned long what, unsigned long who )
 			char str[256];
 			cLoadString( IDS_DIALOG_DELETE_PROMPT, str, 255 );
 			char promptString[256];
-			sprintf( promptString, str, (const char*)tmpName );
+			snprintf(promptString,sizeof(promptString), str, (const char*)tmpName );
 	
 			LogisticsOKDialog::instance()->setText( IDS_DIALOG_QUIT_PROMPT,
 						IDS_DIALOG_NO, IDS_DIALOG_YES );	
@@ -1635,7 +1692,7 @@ int	LogisticsVariantDialog::handleMessage ( unsigned long what, unsigned long wh
 				char str[256];
 				cLoadString( IDS_DIALOG_OVERWRITE_PROMPT, str, 255 );
 				char promptString[256];
-				sprintf( promptString, str, (const char*)selectedName );
+				snprintf(promptString,sizeof(promptString), str, (const char*)selectedName );
 				LogisticsOKDialog::instance()->setText( IDS_DIALOG_QUIT_PROMPT,
 					IDS_DIALOG_NO, IDS_DIALOG_YES );
 				LogisticsOKDialog::instance()->setText( promptString );
@@ -1664,7 +1721,7 @@ int	LogisticsVariantDialog::handleMessage ( unsigned long what, unsigned long wh
 		char str[256];
 		cLoadString( IDS_DIALOG_DELETE_PROMPT, str, 255 );
 		char promptString[256];
-		sprintf( promptString, str, (const char*)selectedName );
+		snprintf(promptString,sizeof(promptString), str, (const char*)selectedName );
 
 		LogisticsOKDialog::instance()->setText( IDS_DIALOG_QUIT_PROMPT,
 					IDS_DIALOG_NO, IDS_DIALOG_YES );	
@@ -1921,7 +1978,7 @@ void LogisticsMapInfoDialog::setMap( const char* pFileName )
 			sprintf( text2, text, missionName );
 
 			strcpy( totalText, text2 );		// not a format: text2 holds the map name
-			strcat( totalText, "\n" );
+			appendBounded( totalText, "\n" );
 
 				unsigned long type = 0;
 			file.readIdULong( "MissionType", type );
@@ -1931,8 +1988,8 @@ void LogisticsMapInfoDialog::setMap( const char* pFileName )
 			
 			sprintf( text2, text, mType );
 
-			strcat( totalText, text2 );
-			strcat( totalText, "\n" );
+			appendBounded( totalText, text2 );
+			appendBounded( totalText, "\n" );
 
 			unsigned long numPlayers = 2;
 
@@ -1940,8 +1997,8 @@ void LogisticsMapInfoDialog::setMap( const char* pFileName )
 			cLoadString( IDS_MP_LM_MAP_LIST_MAX_PLAYERS, text, 255 );
 			sprintf( text2, text, numPlayers );
 
-			strcat( totalText, text2 );
-			strcat( totalText, "\n" );
+			appendBounded( totalText, text2 );
+			appendBounded( totalText, "\n" );
 
 			textObjects[1].setText( totalText );
 

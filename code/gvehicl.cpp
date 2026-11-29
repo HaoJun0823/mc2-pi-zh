@@ -112,6 +112,8 @@
 #endif
 
 #include "../resource.h"
+#include"tonnagetable.h"
+#include<utils/str_bounded.h>
 
 extern unsigned long		NextIdNumber;
 
@@ -156,8 +158,8 @@ char marineProfileName[80] = "PEM00001";
 
 //**********************************************************************************
 
-float vehicleTurnRate[110] = 
-{
+TonnageTable<110> vehicleTurnRate =
+{{
 	360.0f,360.0f,360.0f,360.0f,360.0f,360.0f,360.0f,360.0f,360.0f,360.0f, //0 through 9 tons
 	240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f, //10 through 19 tons
 	240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f,240.0f, //20 through 29 tons
@@ -169,7 +171,7 @@ float vehicleTurnRate[110] =
 	120.0f,120.0f,120.0f,120.0f,120.0f,120.0f,120.0f,120.0f,120.0f,120.0f, //80 through 89 tons
 	 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, //90 through 99 tons
 	 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f, 90.0f //100 through 109 tons
-};
+}};
 
 //---------------------------------------------------------------------------
 // Game System Tweakable Data
@@ -320,6 +322,7 @@ long GroundVehicleType::init (FilePtr objFile, unsigned long fileSize) {
 	result = vehicleFile.readIdLong("MoveType", moveType);
 	if (result != NO_ERR)
 		moveType = MOVETYPE_GROUND;
+	moveType = moveTypeFromData(moveType);
 
 	result = vehicleFile.readIdFloat("LOSFactor",LOSFactor);
 	if (result != NO_ERR)
@@ -1013,6 +1016,10 @@ long GroundVehicle::init (FitIniFile* vehicleFile)
 		return(result);
 
 	name[0] = '\0';
+	// the type's own name, for a DescIndex too long to be one (wolfman-MC2X)
+	char typeName[MAXLEN_MOVER_NAME];
+	if (vehicleFile->readIdString("Name", typeName, MAXLEN_MOVER_NAME - 1) != NO_ERR)
+		typeName[0] = '\0';
 
 	result = vehicleFile->seekBlock("General");
 	if (result != NO_ERR)
@@ -1032,12 +1039,13 @@ long GroundVehicle::init (FitIniFile* vehicleFile)
 		descID = -1;
 	else
 	{
-		cLoadString( descID, name, MAXLEN_MOVER_NAME );
+		if (!cLoadStringIfFits( descID, name, MAXLEN_MOVER_NAME ))
+			copyBounded( name, sizeof(name), typeName );
 		char buffer[256];
 
 		cLoadString( IDS_MFDVEHICLE_PRINTSTRING, buffer, 256 );
 
-		sprintf( longName, buffer, name, tonnage );
+		snprintf(longName,sizeof(longName), buffer, name, tonnage );
 
 	}
 
@@ -3168,6 +3176,7 @@ long GroundVehicle::update (void)
 	if (withdrawing && (pilot->getStatus() == WARRIOR_STATUS_WITHDRAWN)) 
 	{
 		setTangible(false);
+		releasePathLocks();
 		return(1);
 	}
 
@@ -4344,14 +4353,14 @@ long GroundVehicle::handleWeaponHit (WeaponShotInfoPtr shotInfo, bool addMultipl
 		char attackerStr[30];
 		if (attacker) {
 			if (attacker->isMover())
-				strcpy(attackerStr, attacker->getName());
+				copyBounded(attackerStr, attacker->getName());
 			else
 				sprintf(attackerStr, "ID:%ld", attacker->getPartId());
 			}
 		else
 			strcpy(attackerStr, "attacker?");
 		char err[128];
-		sprintf(err, "GVehicle.handleWeaponHit: [%s]%ld for %.2f at %ld",
+		snprintf(err,sizeof(err), "GVehicle.handleWeaponHit: [%s]%ld for %.2f at %ld",
 			attackerStr,
 			shotInfo->masterId,
 			shotInfo->damage,
@@ -4901,53 +4910,16 @@ long GroundVehicle::fireWeapon (GameObjectPtr target, float targetTime, long wea
 					//-------------------------------------------------------------------------------------------
 					// If we missed, pick sights away from the target and check LOS to each one.  If all are
 					// invisible, just hit the target with zero points of damage.
-					float missRadius = target ? 25.0 : 5.0;
-	
 					Stuff::Vector3D positionOffset;
-					if (target)
-						positionOffset = target->getPosition();
-					else if (targetPoint)
-						positionOffset = *targetPoint;
-	
-					positionOffset.x += missRadius;
-					positionOffset.z = land->getTerrainElevation(positionOffset);
-
-					bool canSeeHit = lineOfSight(positionOffset,true);
-
+					bool canSeeHit = pickMissPoint(target, targetPoint, positionOffset);
 					if (!canSeeHit)
 					{
-						positionOffset.x -= (missRadius * 2.0f);
-						positionOffset.z = land->getTerrainElevation(positionOffset);
-
-						canSeeHit = lineOfSight(positionOffset,true); 
-
-						if (!canSeeHit)
-						{
-							positionOffset.x += missRadius;
-							positionOffset.y += missRadius;
-
-							positionOffset.z = land->getTerrainElevation(positionOffset);
-
-							canSeeHit = lineOfSight(positionOffset,true);
-
-							if (!canSeeHit)
-							{
-								positionOffset.y -= (missRadius * 2.0f);
-								positionOffset.z = land->getTerrainElevation(positionOffset);
-
-								canSeeHit = lineOfSight(positionOffset,true);
-
-								if (!canSeeHit)
-								{
-									//OK, no miss location is visible.  Hit the target with ZERO damage!!
-									curShotInfo.init(this->getWatchID(),
-													 inventory[weaponIndex].masterID,
-													 0.0f,
-													 -1,
-													 entryAngle);
-								}
-							}
-						}
+						//OK, no miss location is visible.  Hit the target with ZERO damage!!
+						curShotInfo.init(this->getWatchID(),
+										 inventory[weaponIndex].masterID,
+										 0.0f,
+										 -1,
+										 entryAngle);
 					}
 
 					//-------------------------------------------------------------------------
@@ -5005,53 +4977,16 @@ long GroundVehicle::fireWeapon (GameObjectPtr target, float targetTime, long wea
 				//-------------------------------------------------------------------------------------------
 				// If we missed, pick sights away from the target and check LOS to each one.  If all are
 				// invisible, just hit the target with zero points of damage.
-				float missRadius = target ? 25.0 : 5.0;
-
 				Stuff::Vector3D positionOffset;
-				if (target)
-					positionOffset = target->getPosition();
-				else if (targetPoint)
-					positionOffset = *targetPoint;
-
-				positionOffset.x += missRadius;
-				positionOffset.z = land->getTerrainElevation(positionOffset);
-
-				bool canSeeHit = lineOfSight(positionOffset,true);
-
+				bool canSeeHit = pickMissPoint(target, targetPoint, positionOffset);
 				if (!canSeeHit)
 				{
-					positionOffset.x -= (missRadius * 2.0f);
-					positionOffset.z = land->getTerrainElevation(positionOffset);
-
-					canSeeHit = lineOfSight(positionOffset,true); 
-
-					if (!canSeeHit)
-					{
-						positionOffset.x += missRadius;
-						positionOffset.y += missRadius;
-
-						positionOffset.z = land->getTerrainElevation(positionOffset);
-
-						canSeeHit = lineOfSight(positionOffset,true);
-
-						if (!canSeeHit)
-						{
-							positionOffset.y -= (missRadius * 2.0f);
-							positionOffset.z = land->getTerrainElevation(positionOffset);
-
-							canSeeHit = lineOfSight(positionOffset,true);
-
-							if (!canSeeHit)
-							{
-								//OK, no miss location is visible.  Hit the target with ZERO damage!!
-								shotInfo.init(this->getWatchID(),
-											 inventory[weaponIndex].masterID,
-											 0.0f,
-											 -1,
-											 entryAngle);
-							}
-						}
-					}
+					//OK, no miss location is visible.  Hit the target with ZERO damage!!
+					shotInfo.init(this->getWatchID(),
+								 inventory[weaponIndex].masterID,
+								 0.0f,
+								 -1,
+								 entryAngle);
 				}
 
 				//-------------------------------------------------------------------------

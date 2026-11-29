@@ -19,6 +19,7 @@
 #include "gameos.hpp"
 #include "utils/graphics.h"
 #include "utils/gl_utils.h"
+#include "utils/table_anchor.h"
 #include "utils/tga_writer.h"
 #include "utils/vr_controls.h"
 #include "utils/vr_eye.h"
@@ -53,6 +54,15 @@ const float kScreenWidth = 2.0f;
 const float kHudDistance = 1.5f;
 const float kHudDown = 0.52f;           // radians below the horizon (30 degrees)
 const float kHudWidth = 2.0f;
+// the tabletop's: 20 degrees above the horizon and narrower (placed by hand
+// in a Quest 2 on 2026-11-16 at 17 degrees, twice, both times stopped by the
+// old 17 degree limit, and 1.54 m wide)
+const float kTableHudDown = -0.35f;
+const float kTableHudWidth = 1.6f;
+// how far above the horizon the quad may be moved (45 degrees)
+const float kHudHighest = -0.79f;
+// a controller's aim pose lying on a table is about this far above it (m)
+const float kTableControllerHeight = 0.03f;
 
 // the pointer stays this many of the game's screen pixels inside its edges,
 // where the game would scroll the map (the sticks do that)
@@ -101,6 +111,8 @@ struct Image {
     GLuint fbo = 0;
     GLuint depth = 0;           // eyes only
     bool acquired = false;
+    uint32_t index = 0;         // the image acquire() attached
+    int mips = 1;               // mip levels (the interface panel: vr_hud::mipLevels)
 };
 
 struct State {
@@ -125,6 +137,8 @@ struct State {
     bool hudChanged = true;         // a game step since it last reached the headset
     int framesSinceHud = 0;
     bool quadHasImage = false;      // the quad's swapchain has a released image
+    int quadLayoutWidth = 0;        // the layout that image was drawn at (0: none yet)
+    int quadLayoutHeight = 0;
     // this frame
     bool frameBegun = false;
     XrFrameState frame = {};
@@ -172,7 +186,15 @@ struct State {
     bool pulling[2] = {false, false};   // trigger or grip on its way down
     vr_controls::ClickHold clickHold;
     bool buttonDown[BUTTON_COUNT] = {};
+    // the right stick click's patterns (click: select visible, double click:
+    // next force group, long press: new group) and its chord with X (previous
+    // group); see the controls in planning/future-features/VR-TABLETOP.md
+    vr_controls::PressPattern rightStickPress;
+    vr_controls::Chord groupChord;
+    vr_controls::Chord chatChord;     // Y + right stick click: chat (Return)
+    vr_controls::TapQueue taps;     // the keys those press, held until the game reads them
     uint32_t stickActions = 0;
+    vr_controls::StickScroll stickScroll;   // the right stick scrolling a list on the interface
     bool pointerHeld = false;       // a button went down with the pointer on a target
     uint32_t heldButtons = 0;       // the pointing hand's, as mouse button bits
     uint32_t ignoredButtons = 0;    // pressed with no target, not yet let go
@@ -201,6 +223,20 @@ struct State {
     bool pointerImagesReady = false;
     bool pointerVisible = false;
     float pointerX = 0.0f, pointerY = 0.0f;
+    // tabletop (MC2_XR_TABLE=1, AR-TABLETOP.md): the battle on a table in the
+    // room, the eyes and the pointer handed to the game in the table's frame,
+    // the room shown round it by passthrough where the headset has it
+    bool tabletop = false;
+    table_anchor::Settings tableSettings = {table_anchor::kDefaultScale,
+            table_anchor::kDefaultDistance, table_anchor::kDefaultDrop};
+    table_anchor::Table table = {{0.0f, -table_anchor::kDefaultDrop, -table_anchor::kDefaultDistance}, 0.0f};
+    bool tableZooming = false;              // the right stick is changing the scale
+    bool passthroughAvailable = false;      // the runtime has XR_FB_passthrough
+    XrPassthroughFB passthrough = XR_NULL_HANDLE;
+    XrPassthroughLayerFB passthroughLayer = XR_NULL_HANDLE;
+    // the eyes' alpha made 1 wherever the world drew, 0 elsewhere (fillAlpha)
+    GLuint alphaProgram = 0;
+    GLuint alphaVao = 0;
 };
 State g;
 
@@ -242,18 +278,28 @@ bool createInstance(JavaVM* vm, jobject activity)
         XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
         XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
     };
-    // optional: when the headset goes on a head (see alignToHead)
+    // optional: when the headset goes on a head (see alignToHead), and for
+    // the tabletop, the room through the cameras
+    bool presence = false;
     uint32_t available = 0;
     if(XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, 0, &available, nullptr))) {
         std::vector<XrExtensionProperties> properties(available, xrStruct<XrExtensionProperties>(XR_TYPE_EXTENSION_PROPERTIES));
         if(XR_SUCCEEDED(xrEnumerateInstanceExtensionProperties(nullptr, available, &available, properties.data()))) {
             for(const XrExtensionProperties& property : properties) {
-                if(strcmp(property.extensionName, XR_EXT_USER_PRESENCE_EXTENSION_NAME) == 0)
+                if(strcmp(property.extensionName, XR_EXT_USER_PRESENCE_EXTENSION_NAME) == 0) {
                     extensions.push_back(XR_EXT_USER_PRESENCE_EXTENSION_NAME);
+                    presence = true;
+                }
+                // for the tabletop, which the options can turn on later
+                if(strcmp(property.extensionName, XR_FB_PASSTHROUGH_EXTENSION_NAME) == 0) {
+                    extensions.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+                    g.passthroughAvailable = true;
+                }
             }
         }
     }
-    printf("[XR] user presence: %s\n", extensions.size() > 2 ? "available" : "not available");
+    printf("[XR] user presence: %s\n", presence ? "available" : "not available");
+    printf("[XR] passthrough: %s\n", g.passthroughAvailable ? "available" : "not available");
     XrInstanceCreateInfoAndroidKHR android = xrStruct<XrInstanceCreateInfoAndroidKHR>(XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR);
     android.applicationVM = vm;
     android.applicationActivity = activity;
@@ -321,6 +367,173 @@ bool createSession()
         return false;
     spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     return ok(xrCreateReferenceSpace(g.session, &spaceInfo, &g.viewSpace), "xrCreateReferenceSpace(VIEW)");
+}
+
+// The tabletop's room: the headset's cameras as a layer under the eyes, which
+// are then see-through where the world did not draw (fillAlpha). Without it
+// the table floats in the fog colour as before.
+bool createPassthrough()
+{
+    PFN_xrCreatePassthroughFB createPassthrough = nullptr;
+    PFN_xrCreatePassthroughLayerFB createLayer = nullptr;
+    if(!ok(xrGetInstanceProcAddr(g.instance, "xrCreatePassthroughFB", (PFN_xrVoidFunction*)&createPassthrough),
+            "xrGetInstanceProcAddr(xrCreatePassthroughFB)")
+            || !ok(xrGetInstanceProcAddr(g.instance, "xrCreatePassthroughLayerFB", (PFN_xrVoidFunction*)&createLayer),
+            "xrGetInstanceProcAddr(xrCreatePassthroughLayerFB)"))
+        return false;
+    XrPassthroughCreateInfoFB info = xrStruct<XrPassthroughCreateInfoFB>(XR_TYPE_PASSTHROUGH_CREATE_INFO_FB);
+    info.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+    if(!ok(createPassthrough(g.session, &info, &g.passthrough), "xrCreatePassthroughFB"))
+        return false;
+    XrPassthroughLayerCreateInfoFB layer = xrStruct<XrPassthroughLayerCreateInfoFB>(XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB);
+    layer.passthrough = g.passthrough;
+    layer.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+    layer.purpose = XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB;
+    return ok(createLayer(g.session, &layer, &g.passthroughLayer), "xrCreatePassthroughLayerFB");
+}
+
+void destroyPassthrough()
+{
+    PFN_xrDestroyPassthroughLayerFB destroyLayer = nullptr;
+    PFN_xrDestroyPassthroughFB destroy = nullptr;
+    if(g.passthroughLayer != XR_NULL_HANDLE
+            && XR_SUCCEEDED(xrGetInstanceProcAddr(g.instance, "xrDestroyPassthroughLayerFB", (PFN_xrVoidFunction*)&destroyLayer)))
+        destroyLayer(g.passthroughLayer);
+    if(g.passthrough != XR_NULL_HANDLE
+            && XR_SUCCEEDED(xrGetInstanceProcAddr(g.instance, "xrDestroyPassthroughFB", (PFN_xrVoidFunction*)&destroy)))
+        destroy(g.passthrough);
+    g.passthroughLayer = XR_NULL_HANDLE;
+    g.passthrough = XR_NULL_HANDLE;
+}
+
+bool passthroughOn()
+{
+    return g.tabletop && g.passthroughLayer != XR_NULL_HANDLE;
+}
+
+GLuint compileShader(GLenum type, const char* source)
+{
+    const GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    GLint compiled = 0;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if(!compiled) {
+        char log[512] = {};
+        glGetShaderInfoLog(shader, sizeof(log) - 1, nullptr, log);
+        printf("[XR] alpha shader: %s\n", log);
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+// A triangle over the whole image at the far plane, drawn where something is
+// nearer (GL_GREATER against the depth the world left): alpha 1 there, so the
+// compositor shows the world over the room and the room everywhere else.
+bool createAlphaFill()
+{
+    // GLES 3 only, like the rest of this file: not a game shader
+    const char* vertex =
+        "#version 300 es\n"
+        "void main() {\n"
+        "    vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);\n"
+        "    gl_Position = vec4(p, 1.0, 1.0);\n"
+        "}\n";
+    const char* fragment =
+        "#version 300 es\n"
+        "precision mediump float;\n"
+        "out vec4 colour;\n"
+        "void main() { colour = vec4(0.0, 0.0, 0.0, 1.0); }\n";
+    const GLuint vs = compileShader(GL_VERTEX_SHADER, vertex);
+    const GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragment);
+    if(!vs || !fs)
+        return false;
+    g.alphaProgram = glCreateProgram();
+    glAttachShader(g.alphaProgram, vs);
+    glAttachShader(g.alphaProgram, fs);
+    glLinkProgram(g.alphaProgram);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint linked = 0;
+    glGetProgramiv(g.alphaProgram, GL_LINK_STATUS, &linked);
+    if(!linked) {
+        printf("[XR] alpha shader did not link\n");
+        glDeleteProgram(g.alphaProgram);
+        g.alphaProgram = 0;
+        return false;
+    }
+    glGenVertexArrays(1, &g.alphaVao);
+    return true;
+}
+
+// The eye bound now: alpha 1 wherever the world drew. The renderer caches
+// GL state, so whatever this changes is put back.
+// the room round the table through passthrough, where the headset has it
+bool startRoom()
+{
+    const bool room = g.passthroughAvailable && createPassthrough() && (g.alphaProgram || createAlphaFill());
+    if(!room)
+        destroyPassthrough();
+    return room;
+}
+
+void fillAlpha()
+{
+    if(!g.alphaProgram)
+        return;
+    GLint program = 0, vao = 0, depthFunc = GL_LESS;
+    GLboolean depthMask = GL_TRUE, colourMask[4] = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+    glGetIntegerv(GL_DEPTH_FUNC, &depthFunc);
+    glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask);
+    glGetBooleanv(GL_COLOR_WRITEMASK, colourMask);
+    const GLboolean depthTest = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean blend = glIsEnabled(GL_BLEND);
+    const GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    const GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_GREATER);
+    glDepthMask(GL_FALSE);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    glDisable(GL_BLEND);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_SCISSOR_TEST);
+    glUseProgram(g.alphaProgram);
+    glBindVertexArray(g.alphaVao);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+
+    glBindVertexArray((GLuint)vao);
+    glUseProgram((GLuint)program);
+    glColorMask(colourMask[0], colourMask[1], colourMask[2], colourMask[3]);
+    glDepthMask(depthMask);
+    glDepthFunc((GLenum)depthFunc);
+    if(!depthTest) glDisable(GL_DEPTH_TEST);
+    if(blend) glEnable(GL_BLEND);
+    if(cull) glEnable(GL_CULL_FACE);
+    if(scissor) glEnable(GL_SCISSOR_TEST);
+}
+
+// the table ahead of a head at position, facing yaw (MC2_TABLE_PLACE)
+void placeTable(const float position[3], float yaw)
+{
+    g.table = table_anchor::inFront(position, yaw, g.tableSettings.distance, g.tableSettings.drop);
+    printf("[XR] table placed %.2f m ahead, %.2f m below the head, at 1:%.0f\n",
+            g.tableSettings.distance, g.tableSettings.drop, g.tableSettings.scale);
+}
+
+// a pose in the space everything is in, handed to the game: on the tabletop,
+// in the table's frame
+void forGame(const float position[3], const float orientation[4], float outPosition[3], float outOrientation[4])
+{
+    if(g.tabletop) {
+        table_anchor::toTable(g.table, position, orientation, outPosition, outOrientation);
+        return;
+    }
+    memcpy(outPosition, position, 3 * sizeof(float));
+    memcpy(outOrientation, orientation, 4 * sizeof(float));
 }
 
 XrPath toPath(const char* name)
@@ -539,6 +752,11 @@ void alignToHead()
     g.hudOrigin[0] = g.hudOrigin[1] = g.hudOrigin[2] = 0.0f;
     g.hudYaw = 0.0f;
     placeHud();
+    // and the table ahead of it (the origin is the head now)
+    if(g.tabletop) {
+        const float origin[3] = {0.0f, 0.0f, 0.0f};
+        placeTable(origin, 0.0f);
+    }
     printf("[XR] straight ahead is where the head faces: %.0f degrees from LOCAL, %.2f m away\n",
             vr_controls::yawOf(head.orientation) * 180.0f / 3.14159265f,
             std::sqrt(head.position[0] * head.position[0] + head.position[1] * head.position[1] + head.position[2] * head.position[2]));
@@ -554,6 +772,21 @@ void recentreHud()
     memcpy(g.hudOrigin, head.position, sizeof(g.hudOrigin));
     g.hudYaw = vr_controls::yawOf(head.orientation);
     placeHud();
+    if(!g.tabletop)
+        return;
+    // the battle's centre where the right controller is (set it on the real
+    // table), facing the way the head does; without it, ahead of the head
+    vr_controls::Pose hand;
+    if(g.actionSet != XR_NULL_HANDLE && locateIn(g.aimSpaces[1], g.space, hand, true)) {
+        g.table.position[0] = hand.position[0];
+        g.table.position[1] = hand.position[1] - kTableControllerHeight;
+        g.table.position[2] = hand.position[2];
+        g.table.yaw = g.hudYaw;
+        printf("[XR] table placed at the right controller, %.2f m below the head, at 1:%.0f\n",
+                head.position[1] - g.table.position[1], g.tableSettings.scale);
+    } else {
+        placeTable(head.position, g.hudYaw);
+    }
 }
 
 // MC2_XR_HUD=distance,degrees,width: the quad's distance (metres), angle
@@ -563,6 +796,14 @@ void readHudSettings()
     g.hudDistance = g.useEyes ? kHudDistance : kScreenDistance;
     g.hudDown = g.useEyes ? kHudDown : 0.0f;
     g.hudWidth = g.useEyes ? kHudWidth : kScreenWidth;
+    // the tabletop: above the table, like a board behind it (unless
+    // MC2_XR_HUD says otherwise, below). Below the
+    // horizon it lay over the table while 1.5 m away, further than the
+    // table it covered, and the eyes had to cross to read it.
+    if(g.tabletop) {
+        g.hudDown = kTableHudDown;
+        g.hudWidth = kTableHudWidth;
+    }
     const char* env = getenv("MC2_XR_HUD");
     float distance = 0.0f, degrees = 0.0f, width = 0.0f;
     const int count = env ? sscanf(env, "%f,%f,%f", &distance, &degrees, &width) : 0;
@@ -584,7 +825,7 @@ void adjustHud(const float left[2])
     const float dt = g.frame.predictedDisplayPeriod > 0 ? (float)g.frame.predictedDisplayPeriod * 1e-9f : 1.0f / 72.0f;
     const float deadZone = 0.2f;
     auto rate = [deadZone](float v) { return std::fabs(v) < deadZone ? 0.0f : v; };
-    g.hudDown = std::min(1.2f, std::max(-0.3f, g.hudDown - 0.5f * rate(left[1]) * dt));
+    g.hudDown = std::min(1.2f, std::max(kHudHighest, g.hudDown - 0.5f * rate(left[1]) * dt));
     g.hudWidth = std::min(4.0f, std::max(0.5f, g.hudWidth + 0.5f * rate(left[0]) * dt));
     if(rate(left[0]) != 0.0f || rate(left[1]) != 0.0f) {
         g.hudAdjusted = true;
@@ -592,24 +833,33 @@ void adjustHud(const float left[2])
     }
 }
 
-void setKeys(uint32_t camera, const bool buttons[BUTTON_COUNT])
+// tap: a key a button event presses (vr_controls::currentTap), or nullptr
+void setKeys(uint32_t camera, const bool buttons[BUTTON_COUNT], const vr_controls::KeyTap* tap)
 {
     using namespace vr_controls;
+    // while a tap is down its Shift wins, so the camera keys pause: without
+    // Shift a turn would pan, and with it a pan would turn
+    if(tap)
+        camera = 0;
     input::setVirtualKey(SDL_SCANCODE_UP, (camera & PAN_UP) != 0);
     input::setVirtualKey(SDL_SCANCODE_DOWN, (camera & PAN_DOWN) != 0);
     input::setVirtualKey(SDL_SCANCODE_LEFT, (camera & (PAN_LEFT | ROTATE_LEFT)) != 0);
     input::setVirtualKey(SDL_SCANCODE_RIGHT, (camera & (PAN_RIGHT | ROTATE_RIGHT)) != 0);
     // the game turns the camera on shift + left / right
-    input::setVirtualKey(SDL_SCANCODE_LSHIFT, (camera & (ROTATE_LEFT | ROTATE_RIGHT)) != 0);
+    input::setVirtualKey(SDL_SCANCODE_LSHIFT, tap ? tap->shift : (camera & (ROTATE_LEFT | ROTATE_RIGHT)) != 0);
     input::setVirtualKey(SDL_SCANCODE_KP_PLUS, (camera & ZOOM_IN) != 0);
     input::setVirtualKey(SDL_SCANCODE_KP_MINUS, (camera & ZOOM_OUT) != 0);
-    input::setVirtualKey(SDL_SCANCODE_LCTRL, buttons[BUTTON_B]);    // the game's waypoint key
+    input::setVirtualKey(SDL_SCANCODE_LCTRL, buttons[BUTTON_B] || (tap && tap->ctrl));    // the game's waypoint key
     // these would type in a text box or skip a movie outside a mission
     const bool orders = g.ordersAge < kOrdersFrames;
-    input::setVirtualKey(SDL_SCANCODE_SPACE, orders && buttons[BUTTON_X]);
-    input::setVirtualKey(SDL_SCANCODE_J, orders && buttons[BUTTON_Y]);
+    // X stays up while it is the modifier of a chord
+    input::setVirtualKey(SDL_SCANCODE_SPACE, orders && buttons[BUTTON_X] && !g.groupChord.modifierUsed);
+    input::setVirtualKey(SDL_SCANCODE_J, orders && buttons[BUTTON_Y] && !g.chatChord.modifierUsed);
     input::setVirtualKey(SDL_SCANCODE_F, orders && buttons[BUTTON_LEFT_STICK]);
-    input::setVirtualKey(SDL_SCANCODE_E, orders && buttons[BUTTON_RIGHT_STICK]);
+    // taps are queued only while a mission takes orders
+    input::setVirtualKey(SDL_SCANCODE_E, tap && tap->key == SDL_SCANCODE_E);
+    input::setVirtualKey(SDL_SCANCODE_GRAVE, tap && tap->key == SDL_SCANCODE_GRAVE);
+    input::setVirtualKey(SDL_SCANCODE_RETURN, tap && tap->key == SDL_SCANCODE_RETURN);
     input::setVirtualKey(SDL_SCANCODE_ESCAPE, buttons[BUTTON_MENU]);
 }
 
@@ -630,7 +880,11 @@ void parkPointer()
 void releaseInput()
 {
     const bool none[BUTTON_COUNT] = {};
-    setKeys(0, none);
+    setKeys(0, none, nullptr);
+    g.rightStickPress = vr_controls::PressPattern();
+    g.groupChord = vr_controls::Chord();
+    g.chatChord = vr_controls::Chord();
+    g.taps = vr_controls::TapQueue();
     parkPointer();
     g.stickActions = 0;
     g.pointerHeld = false;
@@ -645,7 +899,7 @@ void releaseInput()
 
 // staticImage: filled once (fillImage) and shown on every frame after
 bool createImage(Image& image, int width, int height, bool withDepth, const char* name,
-                 bool staticImage = false)
+                 bool staticImage = false, int mipCount = 1)
 {
     uint32_t count = 0;
     xrEnumerateSwapchainFormats(g.session, 0, &count, nullptr);
@@ -666,17 +920,20 @@ bool createImage(Image& image, int width, int height, bool withDepth, const char
     info.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
     if(staticImage)
         info.createFlags = XR_SWAPCHAIN_CREATE_STATIC_IMAGE_BIT;
+    if(mipCount > 1)        // glGenerateMipmap reads it
+        info.usageFlags |= XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
     info.format = format;
     info.sampleCount = 1;
     info.width = (uint32_t)width;
     info.height = (uint32_t)height;
     info.faceCount = 1;
     info.arraySize = 1;
-    info.mipCount = 1;
+    info.mipCount = (uint32_t)mipCount;
     if(!ok(xrCreateSwapchain(g.session, &info, &image.swapchain), "xrCreateSwapchain"))
         return false;
     image.width = width;
     image.height = height;
+    image.mips = mipCount;
 
     xrEnumerateSwapchainImages(image.swapchain, 0, &count, nullptr);
     image.images.assign(count, xrStruct<XrSwapchainImageOpenGLESKHR>(XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR));
@@ -693,7 +950,7 @@ bool createImage(Image& image, int width, int height, bool withDepth, const char
             glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, width, height);
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
     }
-    printf("[XR] %s: %dx%d, %u images\n", name, width, height, count);
+    printf("[XR] %s: %dx%d, %u images, %d mip levels\n", name, width, height, count, mipCount);
     return true;
 }
 
@@ -834,6 +1091,7 @@ bool acquire(Image& image)
         return false;
     }
     image.acquired = true;
+    image.index = index;
     glBindFramebuffer(GL_FRAMEBUFFER, image.fbo);
     if(image.depth && g.samples > 1)
         g.framebufferTexture2DMultisample(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
@@ -862,8 +1120,19 @@ bool copyFrame(int width, int height)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glBlitFramebuffer(0, 0, width, height, 0, 0, g.quad.width, g.quad.height, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    // the smaller levels, so the compositor can sample one near the panel's
+    // size on the eyes instead of skipping texels of the full frame (sparkle)
+    if(g.quad.mips > 1) {
+        glBindTexture(GL_TEXTURE_2D, g.quad.images[g.quad.index].image);
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
     release(g.quad);
     g.quadHasImage = true;
+    // the panel takes the size of the screen in its image, not of a screen
+    // switched to since (the image rests between game steps)
+    g.quadLayoutWidth = (int)Environment.screenWidth;
+    g.quadLayoutHeight = (int)Environment.screenHeight;
     g.hudChanged = false;
     return true;
 }
@@ -908,10 +1177,28 @@ XrPosef quadPose()
     return pose;
 }
 
+// the layout of the screen the quad shows: the one its image was copied at
+int quadLayoutWidth()
+{
+    return g.quadLayoutWidth > 0 ? g.quadLayoutWidth : (int)Environment.screenWidth;
+}
+
+int quadLayoutHeight()
+{
+    return g.quadLayoutHeight > 0 ? g.quadLayoutHeight : (int)Environment.screenHeight;
+}
+
+// the quad's width: over the eyes, a layout pixel the same size on every
+// screen (vr_eye::panelWidth); as a flat screen (no eyes), the width as set
+float quadWidth()
+{
+    return g.useEyes ? vr_eye::panelWidth(g.hudWidth, quadLayoutWidth()) : g.hudWidth;
+}
+
 // the quad's height: the game's screen shape, stretched over the whole window
 float quadHeight()
 {
-    return g.hudWidth * (float)Environment.screenHeight / (float)Environment.screenWidth;
+    return quadWidth() * (float)quadLayoutHeight() / (float)quadLayoutWidth();
 }
 
 void setLayer(XrCompositionLayerQuad& layer, const Image& image, const vr_controls::Pose& pose,
@@ -947,9 +1234,9 @@ int pointerLayers(XrCompositionLayerQuad& beam, XrCompositionLayerQuad& dot)
     if(g.target == TARGET_HUD) {
         float u = 0.0f, v = 0.0f, distance = 0.0f;
         hit = g.clickHold.holding
-                || vr_controls::rayHitsQuad(aim, g.hud, g.hudWidth, quadHeight(), u, v, &distance);
+                || vr_controls::rayHitsQuad(aim, g.hud, quadWidth(), quadHeight(), u, v, &distance);
         if(g.clickHold.holding)     // the beam ends where the click goes
-            vr_controls::quadPoint(g.hud, g.hudWidth, quadHeight(), g.clickHold.u, g.clickHold.v, end);
+            vr_controls::quadPoint(g.hud, quadWidth(), quadHeight(), g.clickHold.u, g.clickHold.v, end);
         else
             vr_controls::rayPoint(aim, hit ? distance : kBeamLength, end);
     } else {
@@ -1087,6 +1374,10 @@ bool init()
     readDebugSettings();
     const char* eyesEnv = getenv("MC2_XR_EYES");
     g.useEyes = !(eyesEnv && eyesEnv[0] == '0');
+    // the tabletop needs the eyes
+    const char* tableEnv = getenv("MC2_XR_TABLE");
+    g.tabletop = g.useEyes && tableEnv && tableEnv[0] == '1';
+    g.tableSettings = table_anchor::settingsFrom(getenv("MC2_TABLE_SCALE"), getenv("MC2_TABLE_PLACE"));
     const char* hudEnv = getenv("MC2_XR_HUD_EVERY_FRAME");
     g.hudEveryFrame = hudEnv && hudEnv[0] == '1';
     const char* msaaEnv = getenv("MC2_XR_MSAA");
@@ -1101,15 +1392,24 @@ bool init()
 
     int width = 0, height = 0;
     SDL_GL_GetDrawableSize(SDL_GL_GetCurrentWindow(), &width, &height);
+    // MC2_XR_HUD_MIPS=0: the interface panel without mip levels, to compare
+    const char* hudMips = getenv("MC2_XR_HUD_MIPS");
+    const int quadMips = (hudMips && hudMips[0] == '0') ? 1 : vr_hud::mipLevels(width, height);
     if(initLoader(vm, activityRef) && createInstance(vm, activityRef) && createSession()
-            && createImage(g.quad, width, height, false, "screen") && (!g.useEyes || createEyes())) {
+            && createImage(g.quad, width, height, false, "screen", false, quadMips) && (!g.useEyes || createEyes())) {
         readHudSettings();
+        if(g.tabletop) {
+            const bool room = startRoom();
+            printf("[XR] tabletop at 1:%.0f, %s; A puts the battle at your right controller (set it on the table), the right stick zooms it\n", g.tableSettings.scale,
+                    room ? "the room through passthrough" : "no passthrough: the table in the fog");
+        }
         if(createActions()) {
             g.pointerImagesReady = createPointerImages();
             if(!g.pointerImagesReady)
                 printf("[XR] no pointer beam\n");
             printf("[XR] controllers: trigger selects, grip is the right mouse button, "
-                   "left stick pans, right stick turns and zooms, A places the interface\n");
+                   "left stick pans, right stick turns and zooms (on the interface it scrolls lists), "
+                   "A places the interface\n");
         } else {
             printf("[XR] no controllers\n");
             if(g.actionSet != XR_NULL_HANDLE)
@@ -1190,13 +1490,9 @@ int eyeViews(gosVREyeView views[2])
         return 0;
     for(int eye = 0; eye < 2; ++eye) {
         const XrPosef& pose = g.views[eye].pose;
-        views[eye].position[0] = pose.position.x;
-        views[eye].position[1] = pose.position.y;
-        views[eye].position[2] = pose.position.z;
-        views[eye].orientation[0] = pose.orientation.x;
-        views[eye].orientation[1] = pose.orientation.y;
-        views[eye].orientation[2] = pose.orientation.z;
-        views[eye].orientation[3] = pose.orientation.w;
+        const float position[3] = {pose.position.x, pose.position.y, pose.position.z};
+        const float orientation[4] = {pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w};
+        forGame(position, orientation, views[eye].position, views[eye].orientation);
         views[eye].fov[0] = g.views[eye].fov.angleLeft;
         views[eye].fov[1] = g.views[eye].fov.angleRight;
         views[eye].fov[2] = g.views[eye].fov.angleUp;
@@ -1210,6 +1506,8 @@ void eyeImageSize(int eye, int& width, int& height)
     width = g.eyes[eye].width;
     height = g.eyes[eye].height;
 }
+
+static float g_eyeClear[3] = { 0.0f, 0.0f, 0.0f };
 
 bool bindEye(int eye)
 {
@@ -1232,11 +1530,23 @@ bool bindEye(int eye)
     glBindFramebuffer(GL_FRAMEBUFFER, image.fbo);
     glViewport(0, 0, image.width, image.height);
     glDepthMask(GL_TRUE);
-    // transparent black: the clear colour is global state, and the window's
-    // clear (draw_screen) must leave the HUD's background see-through
-    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    // through passthrough: see-through until the world draws (fillAlpha)
+    if(passthroughOn())
+        glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
+    else
+        glClearColor(g_eyeClear[0], g_eyeClear[1], g_eyeClear[2], 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // back to transparent black: the clear colour is global state, and the
+    // window's clear (draw_screen) must leave the HUD's background see-through
+    glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     return true;
+}
+
+void setEyeClearColor(float red, float green, float blue)
+{
+    g_eyeClear[0] = red;
+    g_eyeClear[1] = green;
+    g_eyeClear[2] = blue;
 }
 
 bool present(int width, int height)
@@ -1244,8 +1554,10 @@ bool present(int width, int height)
     if(g.session == XR_NULL_HANDLE)
         return false;
     // Android can give the window a new surface of another size when the app
-    // comes back (headset off and on). The game keeps drawing at the old size, in
-    // the corner of the new one, and this frame copies all of it to the HUD.
+    // comes back (headset off and on). The game's frame follows it from the
+    // next frame (Environment.drawableWidth/Height); this frame copies all of
+    // the new surface to the HUD. The frame's size sets only how sharp the
+    // interface is, not its layout (screenWidth/Height) or the panel's size.
     if(width != Environment.drawableWidth || height != Environment.drawableHeight) {
         printf("[XR] the window's frame is now %dx%d (was %dx%d)\n", width, height,
                 Environment.drawableWidth, Environment.drawableHeight);
@@ -1264,6 +1576,13 @@ bool present(int width, int height)
         saveImage(g.eyes[0].fbo, g.eyes[0].width, g.eyes[0].height, "xr_left_eye.tga");
         saveImage(0, width, height, "xr_window.tga");
     }
+    if(eyesDrawn && passthroughOn()) {
+        for(Image& eye : g.eyes) {
+            glBindFramebuffer(GL_FRAMEBUFFER, eye.fbo);
+            glViewport(0, 0, eye.width, eye.height);
+            fillAlpha();
+        }
+    }
     release(g.eyes[0]);
     release(g.eyes[1]);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1278,8 +1597,17 @@ bool present(int width, int height)
     XrCompositionLayerProjection projection = xrStruct<XrCompositionLayerProjection>(XR_TYPE_COMPOSITION_LAYER_PROJECTION);
     XrCompositionLayerQuad quad = xrStruct<XrCompositionLayerQuad>(XR_TYPE_COMPOSITION_LAYER_QUAD);
     XrCompositionLayerQuad pointer[2];
-    const XrCompositionLayerBaseHeader* layers[4];
+    XrCompositionLayerPassthroughFB room = xrStruct<XrCompositionLayerPassthroughFB>(XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB);
+    const XrCompositionLayerBaseHeader* layers[5];
     uint32_t layerCount = 0;
+
+    // the tabletop's room, under everything
+    if(passthroughOn()) {
+        room.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        room.space = XR_NULL_HANDLE;
+        room.layerHandle = g.passthroughLayer;
+        layers[layerCount++] = (XrCompositionLayerBaseHeader*)&room;
+    }
 
     if(g.frame.shouldRender && eyesDrawn && g.viewsValid) {
         for(int eye = 0; eye < 2; ++eye) {
@@ -1290,6 +1618,9 @@ bool present(int width, int height)
             projViews[eye].subImage.imageRect.extent = {g.eyes[eye].width, g.eyes[eye].height};
         }
         projection.space = g.space;
+        if(passthroughOn())     // the world over the room, by its alpha
+            projection.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT
+                    | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
         projection.viewCount = 2;
         projection.views = projViews;
         layers[layerCount++] = (XrCompositionLayerBaseHeader*)&projection;
@@ -1304,7 +1635,7 @@ bool present(int width, int height)
         if(g.useEyes)       // the interface over the eyes: blended by its alpha
             quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT
                     | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-        quad.size.width = g.hudWidth;
+        quad.size.width = quadWidth();
         quad.size.height = quadHeight();
         layers[layerCount++] = (XrCompositionLayerBaseHeader*)&quad;
     }
@@ -1352,6 +1683,48 @@ bool hudResting()
 bool exitRequested()
 {
     return g.exit;
+}
+
+bool tabletop()
+{
+    return g.session != XR_NULL_HANDLE && g.tabletop;
+}
+
+bool tabletopAvailable()
+{
+    return g.session != XR_NULL_HANDLE && g.useEyes;
+}
+
+void setTabletop(bool on)
+{
+    if(!tabletopAvailable() || on == g.tabletop)
+        return;
+    g.tabletop = on;
+    g.tableZooming = false;
+    // the interface panel where the view puts it (above the table, or below
+    // the horizon), in front of the head
+    readHudSettings();
+    vr_controls::Pose head;
+    if(locate(g.viewSpace, head)) {
+        memcpy(g.hudOrigin, head.position, sizeof(g.hudOrigin));
+        g.hudYaw = vr_controls::yawOf(head.orientation);
+        if(on)
+            placeTable(head.position, g.hudYaw);
+    }
+    placeHud();
+    bool room = false;
+    if(on)
+        room = startRoom();
+    else
+        destroyPassthrough();       // lets go of the cameras
+    printf("[XR] tabletop %s%s\n", on ? "on" : "off",
+            on ? (room ? ": the room through passthrough; A puts the battle at your right controller"
+                       : ": no passthrough, the table in the fog") : "");
+}
+
+float tableScale()
+{
+    return g.tableSettings.scale;
 }
 
 bool active()
@@ -1430,12 +1803,90 @@ void pollInput()
         if(g.buttonDown[BUTTON_A] && g.hudAdjusted)
             printf("[XR] interface placed: MC2_XR_HUD=%.2f,%.0f,%.2f\n", g.hudDistance,
                     g.hudDown * 180.0f / 3.14159265f, g.hudWidth);
-        g.stickActions = vr_controls::stickActions(left, right, g.stickActions);
+        // pointing at the interface in a menu: the right stick up and down
+        // is a mouse wheel, which scrolls the list under the pointer
+        // (aListBox), and turns and zooms nothing while it does. Not while a
+        // mission takes orders: its panel has no lists, and there the wheel
+        // would zoom in steps where the stick zooms smoothly.
+        if(g.target == TARGET_HUD && g.ordersAge >= kOrdersFrames) {
+            const int steps = vr_controls::scrollSteps(g.stickScroll, right[1],
+                    (double)g.frame.predictedDisplayTime * 1e-9);
+            if(steps != 0)
+                input::addVirtualWheel((float)steps);
+        } else {
+            g.stickScroll = vr_controls::StickScroll();
+        }
+        const float noStick[2] = {0.0f, 0.0f};
+        // the game camera looks where the head does: pan that way too. The
+        // head the camera takes (gos_GetVRHead), so none on the tabletop or
+        // with MC2_XR_FOLLOW=0, where the camera keeps its own heading, and
+        // the one it holds through a click or a drag
+        float pan[2] = {left[0], left[1]};
+        float headYaw = 0.0f;
+        float head[4];
+        const bool follows = gos_GetVRHead(head);
+        if(follows) {
+            headYaw = vr_controls::yawOf(head);
+            vr_controls::headRelativeStick(left, headYaw, pan);
+        }
+        const uint32_t before = g.stickActions;
+        g.stickActions = vr_controls::stickActions(pan, g.stickScroll.direction != 0 ? noStick : right,
+                g.stickActions);
+        // the tabletop: zooming makes the battle larger or smaller on the
+        // table, as the game camera's height means nothing there
+        if(g.tabletop) {
+            const uint32_t zoom = vr_controls::ZOOM_IN | vr_controls::ZOOM_OUT;
+            const bool zooming = (g.stickActions & zoom) != 0;
+            if(zooming)
+                g.tableSettings.scale = table_anchor::zoomScale(g.tableSettings.scale, right[1],
+                        (float)g.frame.predictedDisplayPeriod * 1e-9f);
+            else if(g.tableZooming)
+                printf("[XR] table at 1:%.0f (MC2_TABLE_SCALE=%.0f)\n", g.tableSettings.scale, g.tableSettings.scale);
+            g.tableZooming = zooming;
+            g.stickActions &= ~zoom;
+        }
+        // MC2_XR_STICK_LOG=1: each change of the camera keys, and why
+        static const char* stickLogEnv = getenv("MC2_XR_STICK_LOG");
+        static const bool stickLog = stickLogEnv && stickLogEnv[0] == '1';
+        if(stickLog && g.stickActions != before)
+            printf("[XR] stick keys %02x: left %.2f %.2f, head %.0f degrees (follows %d) -> %.2f %.2f, right %.2f %.2f\n",
+                    (unsigned)g.stickActions, left[0], left[1], headYaw * 180.0f / 3.14159265f, (int)follows,
+                    pan[0], pan[1], right[0], right[1]);
     }
     memcpy(g.buttonDown, buttons, sizeof(g.buttonDown));
     if(g.ordersAge < kOrdersFrames)
         ++g.ordersAge;
-    setKeys(g.stickActions, buttons);
+    // the right stick click: X or Y held makes it a chord; otherwise its
+    // patterns. Click: select visible (E); double click: next force group
+    // (`); long press: new group (ctrl + `); with X: previous group
+    // (shift + `); with Y: chat (Return, in multiplayer: the screen keyboard
+    // shows for the message, and its Enter sends it).
+    const double now = (double)g.frame.predictedDisplayTime * 1e-9;
+    const bool previousGroup = vr_controls::chordPress(g.groupChord, buttons[BUTTON_X], buttons[BUTTON_RIGHT_STICK]);
+    // X wins when both are held: a click is one command, not two
+    const bool chat = vr_controls::chordPress(g.chatChord, buttons[BUTTON_Y] && !buttons[BUTTON_X], buttons[BUTTON_RIGHT_STICK]);
+    const uint32_t press = vr_controls::pressEvents(g.rightStickPress,
+            buttons[BUTTON_RIGHT_STICK] && !g.groupChord.buttonInChord && !g.chatChord.buttonInChord, now, true);
+    if(g.ordersAge < kOrdersFrames) {
+        auto push = [](int key, bool shift, bool ctrl) {
+            vr_controls::KeyTap tap;
+            tap.key = key;
+            tap.shift = shift;
+            tap.ctrl = ctrl;
+            vr_controls::pushTap(g.taps, tap);
+        };
+        if(press & vr_controls::PRESS_CLICK)
+            push(SDL_SCANCODE_E, false, false);         // select visible
+        if(press & vr_controls::PRESS_DOUBLE)
+            push(SDL_SCANCODE_GRAVE, false, false);     // next group
+        if(previousGroup)
+            push(SDL_SCANCODE_GRAVE, true, false);      // previous group
+        if(press & vr_controls::PRESS_LONG)
+            push(SDL_SCANCODE_GRAVE, false, true);      // new group
+        if(chat)
+            push(SDL_SCANCODE_RETURN, false, false);    // chat
+    }
+    setKeys(g.stickActions, buttons, vr_controls::currentTap(g.taps, input::keyboardSamples()));
     g.pointerVisible = true;
 
     // the pointer: on the interface where the pointing hand's ray meets the
@@ -1448,7 +1899,7 @@ void pollInput()
     vr_controls::Pose aim;
     float u = 0.0f, v = 0.0f;
     const bool located = locate(g.aimSpaces[hand], aim);
-    g.onQuad = located && vr_controls::rayHitsQuad(aim, g.hud, g.hudWidth, quadHeight(), u, v);
+    g.onQuad = located && vr_controls::rayHitsQuad(aim, g.hud, quadWidth(), quadHeight(), u, v);
     if(g.onQuad) {
         g.hudU = u;
         g.hudV = v;
@@ -1530,8 +1981,7 @@ bool pointerRay(float position[3], float orientation[4])
     vr_controls::Pose aim;
     if(g.target != TARGET_WORLD || !locate(g.aimSpaces[g.pointingHand], aim))
         return false;
-    memcpy(position, aim.position, sizeof(aim.position));
-    memcpy(orientation, aim.orientation, sizeof(aim.orientation));
+    forGame(aim.position, aim.orientation, position, orientation);
     return true;
 }
 
@@ -1566,6 +2016,12 @@ void shutdown()
             glDeleteSync(fence);
     if(g.probe.pbo[0])
         glDeleteBuffers(AlphaProbe::kSlots, g.probe.pbo);
+    if(g.alphaProgram)
+        glDeleteProgram(g.alphaProgram);
+    if(g.alphaVao)
+        glDeleteVertexArrays(1, &g.alphaVao);
+    if(g.instance != XR_NULL_HANDLE)
+        destroyPassthrough();
     for(XrSpace space : g.aimSpaces)
         if(space != XR_NULL_HANDLE)
             xrDestroySpace(space);

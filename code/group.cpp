@@ -43,6 +43,11 @@
 #ifndef MOVE_H
 #include"move.h"
 #endif
+#include"groupgoals.h"
+#include"formation.h"
+#include"mc2xunits.h"
+#include"team.h"
+#include<utils/str_bounded.h>
 
 //---------------------------------------------------------------------------
 
@@ -71,8 +76,8 @@ float GroupMoveOffsets[10][2] = {
 };
 */
 extern char OverlayIsBridge[NUM_OVERLAY_TYPES];
-extern PriorityQueuePtr	openList;
 GoalMapNode* MoverGroup::goalMap = NULL;
+PriorityQueuePtr MoverGroup::goalOpenList = NULL;
 
 //***************************************************************************
 // MOVERGROUP class
@@ -398,6 +403,87 @@ void MoverGroup::sortMovers (long numMoversInGroup, MoverPtr* moverList, Stuff::
 
 #define	GOALMAP_DIM	61
 
+//---------------------------------------------------------------------------
+// wolfman-MC2X's move formations (formation.h). goalList holds the stock
+// goals (calcMoveGoals) for movers[0..numMovers); each mover gets the slot of
+// the shape nearest it instead, on a free cell walkable from the stock goals,
+// or keeps its stock goal when there is none near its slot. Returns how many
+// movers got a slot.
+
+long MoverGroup::calcFormationGoals (long kind, Stuff::Vector3D goal, long numMovers, MoverPtr* movers, Stuff::Vector3D* goalList) {
+
+	if ((numMovers < 2) || (numMovers > MAX_MOVERS) || (kind <= formation::kNone) || (kind >= formation::kCount))
+		return(0);
+
+	formation::Point moverPos[MAX_MOVERS];
+	formation::Point slotPos[MAX_MOVERS];
+	int slotOf[MAX_MOVERS];
+	formation::Point centre = {0.0f, 0.0f};
+	for (long i = 0; i < numMovers; i++) {
+		Stuff::Vector3D pos = movers[i]->getPosition();
+		moverPos[i].x = pos.x;
+		moverPos[i].y = pos.y;
+		centre.x += pos.x;
+		centre.y += pos.y;
+	}
+	centre.x /= (float)numMovers;
+	centre.y /= (float)numMovers;
+
+	// three cells apart, facing from the group to the goal
+	const float spacing = 3.0f * Terrain::worldUnitsPerCell;
+	const formation::Point target = {goal.x, goal.y};
+	const formation::Point heading = {goal.x - centre.x, goal.y - centre.y};
+	formation::place((formation::Kind)kind, numMovers, target, heading, spacing, slotPos);
+	formation::assign(moverPos, slotPos, numMovers, slotOf);
+
+	// walkable from the first stock goal (a passable cell the goal reaches),
+	// within the shape's size plus a few cells
+	float extent = 0.0f;
+	for (long i = 0; i < numMovers; i++) {
+		float d = (float)sqrt((slotPos[i].x - goal.x) * (slotPos[i].x - goal.x) + (slotPos[i].y - goal.y) * (slotPos[i].y - goal.y));
+		if (d > extent)
+			extent = d;
+	}
+	long radius = (long)(extent / Terrain::worldUnitsPerCell) + 6;
+	if (radius > 80)
+		radius = 80;
+	int refRow, refCol;
+	land->worldToCell(goalList[0], refRow, refCol);
+	auto passable = [](int row, int col) {
+		return inMapBounds(row, col, GameMap->height, GameMap->width) && GameMap->getPassable(row, col);
+	};
+	const formation::Reach reach(refRow, refCol, (int)radius, passable);
+
+	int takenRow[MAX_MOVERS];
+	int takenCol[MAX_MOVERS];
+	long numTaken = 0;
+	auto isFree = [&](int row, int col) {
+		if (!reach.contains(row, col))
+			return false;
+		for (long t = 0; t < numTaken; t++)
+			if ((takenRow[t] == row) && (takenCol[t] == col))
+				return false;
+		return true;
+	};
+
+	long placed = 0;
+	for (long i = 0; i < numMovers; i++) {
+		Stuff::Vector3D slot(slotPos[slotOf[i]].x, slotPos[slotOf[i]].y, 0.0f);
+		int row, col;
+		land->worldToCell(slot, row, col);
+		if (formation::nearestFreeCell(row, col, 3, isFree)) {
+			takenRow[numTaken] = row;
+			takenCol[numTaken] = col;
+			numTaken++;
+			land->cellToWorld(row, col, goalList[i]);
+			placed++;
+		}
+	}
+	return(placed);
+}
+
+//---------------------------------------------------------------------------
+
 long MoverGroup::calcMoveGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vector3D* goalList) {
 
 	if ( !numMovers ) // 07/24/HKG: crashes if no movers
@@ -413,22 +499,47 @@ long MoverGroup::calcMoveGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vec
 	land->worldToCell(goal, goalRow, goalCol);
 	int topLeftRow = goalRow - GOALMAP_DIM / 2;
 	int topLeftCol = goalCol - GOALMAP_DIM / 2;
+
+	//-----------------------------------------------------------------
+	// A goal cell must have a route to it from the clicked cell's area,
+	// as the home team moves (its gates open, others' closed). Asked only of
+	// a cell about to be given out, once per area: the search stops at
+	// numMovers goals, so most of the window is never asked about. Cached
+	// per order, not in GlobalMap's pathExistsTable, which does not know the
+	// team.
+	GlobalMapPtr globalMap = GlobalMoveMap[0];
+	long clickArea = inMapBounds(goalRow, goalCol, GameMap->height, GameMap->width) ? globalMap->calcArea(goalRow, goalCol) : -1;
+	GroupGoalAreas askedAreas;
+	auto canReach = [globalMap, clickArea] (long area) {
+		GlobalPathStep path[MAX_GLOBAL_PATH];
+		char oldTeamID = globalMap->moverTeamID;
+		globalMap->moverTeamID = Team::home ? (char)Team::home->getId() : -1;
+		long numSteps = globalMap->calcPath(clickArea, area, path);
+		globalMap->moverTeamID = oldTeamID;
+		return (numSteps > 0);
+	};
 	for (int r = 0; r < GOALMAP_DIM; r++)
 		for (int c = 0; c < GOALMAP_DIM; c++) {
-			if (!inMapBounds(topLeftRow + r, topLeftCol + c, GameMap->height, GameMap->width))
-				continue;
 			int index = r * GOALMAP_DIM + c;
+			if (!inMapBounds(topLeftRow + r, topLeftCol + c, GameMap->height, GameMap->width)) {
+				// off the map: blocked, not whatever the last order left here
+				goalMap[index].cost = COST_BLOCKED;
+				goalMap[index].flags = 0;
+				goalMap[index].g = 0;
+				continue;
+			}
 			goalMap[index].cost = GameMap->getPassable(topLeftRow + r, topLeftCol + c) ? 100 : COST_BLOCKED;
 			goalMap[index].flags = GOALFLAG_AVAILABLE + GOALFLAG_NO_NEIGHBORS;
 			goalMap[index].g = 0;
 		}
 
-	//-----------------------------------------------
-	// If we haven't already, create the OPEN list...
-	if (!openList) {
-		openList = new PriorityQueue;
-		gosASSERT(openList != NULL);
-		openList->init(5000);
+	//-----------------------------------------------------------------
+	// If we haven't already, create the OPEN list. The goal search has its
+	// own: calcPath, asked during the search, clears and fills the shared one.
+	if (!goalOpenList) {
+		goalOpenList = new PriorityQueue;
+		gosASSERT(goalOpenList != NULL);
+		goalOpenList->init(GOALMAP_DIM * GOALMAP_DIM);
 	}
 
 	int curRow = GOALMAP_DIM / 2;
@@ -443,17 +554,17 @@ long MoverGroup::calcMoveGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vec
 	initialVertex.id = curRow * GOALMAP_DIM + curCol;
 	initialVertex.row = curRow;
 	initialVertex.col = curCol;
-	openList->clear();
-	openList->insert(initialVertex);
+	goalOpenList->clear();
+	goalOpenList->insert(initialVertex);
 	curMapNode->setFlag(GOALFLAG_OPEN);
 
 	long numGoalsFound = 0;
-	while (!openList->isEmpty()) {
+	while (!goalOpenList->isEmpty()) {
 
 		//----------------------
 		// Grab the best node...
 		PQNode bestPQNode;
-		openList->remove(bestPQNode);
+		goalOpenList->remove(bestPQNode);
 		curRow = bestPQNode.row;
 		curCol = bestPQNode.col;
 		GoalMapNode* bestMapNode = &goalMap[curRow * GOALMAP_DIM + curCol];
@@ -470,8 +581,11 @@ long MoverGroup::calcMoveGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vec
 			if (bestMapNode->flags & GOALFLAG_NO_NEIGHBORS)
 				if (bestMapNode->flags & GOALFLAG_AVAILABLE) {
 					bestMapNode->clearFlag(GOALFLAG_AVAILABLE);
-					land->cellToWorld(topLeftRow + curRow, topLeftCol + curCol, goalList[numGoalsFound++]);
-					markNeighbors = true;
+					// a cell no route reaches is searched through but never a goal
+					if (groupGoalAreaUsable(globalMap->calcArea(topLeftRow + curRow, topLeftCol + curCol), clickArea, askedAreas, canReach)) {
+						land->cellToWorld(topLeftRow + curRow, topLeftCol + curCol, goalList[numGoalsFound++]);
+						markNeighbors = true;
+					}
 				}
 		if (numGoalsFound == numMovers)
 			break;
@@ -480,7 +594,9 @@ long MoverGroup::calcMoveGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vec
 			static long cellShift[8][2] = {{-1, 0}, {-1, 1}, {0, 1}, {1, 1}, {1, 0}, {1, -1}, {0, -1}, {-1, -1}};
 			for (long i = 0; i < 8; i++) {
 				long nRow = curRow + cellShift[i][0];
-				long nCol = curRow + cellShift[i][1];
+				// curCol: the shipped game used curRow here, so goals ended up
+				// side by side (planning/PROGRESS.md)
+				long nCol = curCol + cellShift[i][1];
 				if (inMapBounds(nRow, nCol, GOALMAP_DIM, GOALMAP_DIM))
 					goalMap[nRow * GOALMAP_DIM + nCol].clearFlag(GOALFLAG_NO_NEIGHBORS);
 			}
@@ -514,13 +630,18 @@ long MoverGroup::calcMoveGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vec
 						succPQNode.id = succRow * GOALMAP_DIM + succCol;
 						succPQNode.row = succRow;
 						succPQNode.col = succCol;
-						openList->insert(succPQNode);
+						goalOpenList->insert(succPQNode);
 						succMapNode->setFlag(MOVEFLAG_OPEN);
 					}
 				}
 			}
 		}
 	}		
+
+	// Too few open cells near the goal for the group (a crowded or walled-in
+	// spot): the rest head for the goal itself, rather than for whatever the
+	// caller's list held, which gave them "no path".
+	fillMissingGroupGoals(goalList, numGoalsFound, numMovers, goal);
 
 	return(numGoalsFound);
 }
@@ -652,7 +773,7 @@ long MoverGroup::calcJumpGoals (Stuff::Vector3D goal, long numMovers, Stuff::Vec
 #if DEBUGJUMPGOALS
 				char s[30];
 				sprintf(s, "[%d,%d] ", curCellRow, curCellCol);
-				strcat(debugStr, s);
+				appendBounded(debugStr, s);
 #endif
 #endif
 				}
@@ -1072,6 +1193,8 @@ long MoverGroup::handleMateEjected (unsigned long mateWID) {
 
 void MoverGroup::handleMateFiredWeapon (unsigned long mateWID) {
 
+	// a unit that fires gives its hidden ID away (wolfman-MC2X)
+	mc2xunits::firedWeapon(mateWID);
 	triggerAlarm(PILOT_ALARM_MATE_FIRED_WEAPON, mateWID);
 }
 

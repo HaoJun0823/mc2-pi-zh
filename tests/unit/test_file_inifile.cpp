@@ -193,6 +193,101 @@ TEST_CASE("FitIniFile reads a FIT through a memory-buffer parent")
 	mem.close();
 }
 
+// readLine writes up to maxLength characters and a terminator, so callers
+// pass sizeof - 1 (the few that passed their whole buffer now do too).
+// readLineEx wrote two bytes past maxLength, and its caller, the ABL
+// scanner, passes its whole buffer: it now stays inside maxLength.
+TEST_CASE("File::readLine and readLineEx keep a long line inside maxLength")
+{
+	static const char text[] = "abcdefghijkl\nxy";
+	char image[sizeof(text)];
+	memcpy(image, text, sizeof(text));
+	const int len = (int)strlen(image);
+
+	const char* path = "file_longline.txt";
+	FILE* fp = fopen(path, "wb");
+	REQUIRE(fp != nullptr);
+	fputs(text, fp);
+	fclose(fp);
+
+	for (int fromDisk = 0; fromDisk < 2; fromDisk++)
+	{
+		CAPTURE(fromDisk);
+		for (int ex = 0; ex < 2; ex++)
+		{
+			CAPTURE(ex);
+			File f;
+			if (fromDisk)
+				REQUIRE(f.open(path) == NO_ERR);
+			else
+				REQUIRE(f.open(image, len) == NO_ERR);
+			unsigned char buf[16];
+			memset(buf, 'x', sizeof(buf));
+			if (ex)
+			{
+				f.readLineEx(buf, 8);
+				CHECK(memchr(buf, 0, 8) != nullptr);
+				CHECK(strncmp((const char*)buf, "abcdef", 6) == 0);
+			}
+			else
+			{
+				// up to maxLength chars and a terminator: callers pass sizeof - 1
+				f.readLine(buf, 7);
+				CHECK(strcmp((const char*)buf, "abcdefg") == 0);
+			}
+			CHECK(buf[8] == 'x');
+			CHECK(buf[9] == 'x');
+			f.close();
+		}
+	}
+
+	// the last line of a memory file, with no newline, stops at the end
+	File f;
+	REQUIRE(f.open(image, len) == NO_ERR);
+	unsigned char line[32];
+	f.readLineEx(line, sizeof(line));
+	CHECK(strcmp((const char*)line, "abcdefghijkl\n") == 0);
+	memset(line, 'x', sizeof(line));
+	f.readLineEx(line, sizeof(line));
+	CHECK(strcmp((const char*)line, "xy") == 0);
+	CHECK(f.eof());
+	f.close();
+	remove(path);
+}
+
+// A whole number past the signed 32-bit range read the same on no two
+// platforms: atol into a 64-bit long kept 4278190080 whole on Linux, and
+// clamped it to LONG_MAX on Windows. Now it is its low 32 bits everywhere.
+TEST_CASE("FitIniFile whole numbers past 32 bits read the same on every platform")
+{
+	const char* path = "inifile_wide.fit";
+	FILE* fp = fopen(path, "wb");
+	REQUIRE(fp != nullptr);
+	fputs("FITini\n[B]\nl Colour = 4278190080\nl Hex = 0xFF000000\nl Neg = -16777216 // black\n"
+		  "ul Mask = 4278190080\nl Max = 2147483647\nl Min = -2147483648\nFITend\n", fp);
+	fclose(fp);
+
+	FitIniFile fit;
+	REQUIRE(fit.open(path) == NO_ERR);
+	REQUIRE(fit.seekBlock("B") == NO_ERR);
+	long l = 0;
+	CHECK(fit.readIdLong("Colour", l) == NO_ERR);
+	CHECK(l == -16777216L);
+	CHECK(fit.readIdLong("Hex", l) == NO_ERR);
+	CHECK(l == -16777216L);
+	CHECK(fit.readIdLong("Neg", l) == NO_ERR);
+	CHECK(l == -16777216L);
+	CHECK(fit.readIdLong("Max", l) == NO_ERR);
+	CHECK(l == 2147483647L);
+	CHECK(fit.readIdLong("Min", l) == NO_ERR);
+	CHECK(l == -2147483647L - 1);
+	DWORD u = 0;
+	CHECK(fit.readIdULong("Mask", u) == NO_ERR);
+	CHECK(u == 0xFF000000u);
+	fit.close();
+	remove(path);
+}
+
 TEST_CASE("File::getMemoryView is NULL for a disk file")
 {
 	File f;
@@ -306,6 +401,96 @@ TEST_CASE("FitIniFile reads an array and a string on the last line of a file")
 	remove(path);
 }
 
+// A mod's string longer than the caller's buffer used to fill the buffer with
+// no terminator, so the next strcpy or strlen ran past it. It is now cut to
+// fit and terminated, and still reported as too long.
+TEST_CASE("FitIniFile readIdString cuts a string longer than the buffer and terminates it")
+{
+	const char* path = "inifile_longstring.fit";
+	FILE* fp = fopen(path, "wb");
+	REQUIRE(fp != nullptr);
+	fputs("FITini\n[B]\nst Name = \"Atlas AS7-D Royal\"\nst Exact = \"abcd\"\n", fp);
+	fclose(fp);
+
+	FitIniFile fit;
+	REQUIRE(fit.open(path) == NO_ERR);
+	REQUIRE(fit.seekBlock("B") == NO_ERR);
+	char name[8];
+	memset(name, 'x', sizeof(name));
+	CHECK(fit.readIdString("Name", name, sizeof(name)) == (long)BUFFER_TOO_SMALL);
+	CHECK(strcmp(name, "Atlas A") == 0);
+
+	char exact[4];
+	memset(exact, 'x', sizeof(exact));
+	CHECK(fit.readIdString("Exact", exact, sizeof(exact)) == (long)BUFFER_TOO_SMALL);
+	CHECK(strcmp(exact, "abc") == 0);
+	fit.close();
+	remove(path);
+}
+
+// A string spread over several lines (mission briefings) was gathered in a
+// 2048-byte line and stopped there, so anything longer was cut mid-sentence
+// with no error. A longer one is now read whole, up to the caller's buffer.
+TEST_CASE("FitIniFile readIdString reads a multi-line string longer than 2 KB")
+{
+	const char* path = "inifile_longmulti.fit";
+	std::string body;
+	for (int i = 0; i < 60; i++)
+		body += "Line " + std::to_string(i) + " of a long briefing, padded out to be wide enough.\n";
+	REQUIRE(body.size() > 3000);
+	FILE* fp = fopen(path, "wb");
+	REQUIRE(fp != nullptr);
+	fputs("FITini\n[B]\nst Blurb = \"", fp);
+	fputs(body.c_str(), fp);
+	fputs("The end.\"\nst After = \"next\"\n", fp);
+	fclose(fp);
+
+	FitIniFile fit;
+	REQUIRE(fit.open(path) == NO_ERR);
+	REQUIRE(fit.seekBlock("B") == NO_ERR);
+	static char blurb[8192];
+	CHECK(fit.readIdString("Blurb", blurb, sizeof(blurb) - 1) == NO_ERR);
+	const std::string text(blurb);
+	CHECK(text.size() > 3000);
+	CHECK(text.find("Line 59 of a long briefing") != std::string::npos);
+	CHECK(text.substr(text.size() - 8) == "The end.");
+	char after[16] = "";
+	CHECK(fit.readIdString("After", after, sizeof(after)) == NO_ERR);
+	CHECK(strcmp(after, "next") == 0);
+	fit.close();
+	remove(path);
+}
+
+// A string spanning lines keeps every line break. readLine stops at '\r' and
+// '\n' (the port's support for Linux files), and the join added a '\n' after
+// each later line but none after the first, so the first break was lost:
+// MechCommander Omnitech's briefings, whose lines break with a bare LF inside
+// CRLF files, showed "14 days later\nThings" as "14 days laterThings".
+TEST_CASE("FitIniFile readIdString keeps the line breaks of a string spanning lines")
+{
+	const char* path = "inifile_multiline.fit";
+	FILE* fp = fopen(path, "wb");
+	REQUIRE(fp != nullptr);
+	fputs("FITini\r\n[B]\r\n"
+		"st Lf = \"one\ntwo\n\nthree\"\r\n"
+		"st Crlf = \"one\r\ntwo\r\nthree\"\r\n"
+		"st After = \"x\"\r\n", fp);
+	fclose(fp);
+
+	FitIniFile fit;
+	REQUIRE(fit.open(path) == NO_ERR);
+	REQUIRE(fit.seekBlock("B") == NO_ERR);
+	char text[64];
+	CHECK(fit.readIdString("Lf", text, sizeof(text)) == NO_ERR);
+	CHECK(strcmp(text, "one\ntwo\n\nthree") == 0);
+	CHECK(fit.readIdString("Crlf", text, sizeof(text)) == NO_ERR);
+	CHECK(strcmp(text, "one\ntwo\nthree") == 0);
+	CHECK(fit.readIdString("After", text, sizeof(text)) == NO_ERR);
+	CHECK(strcmp(text, "x") == 0);
+	fit.close();
+	remove(path);
+}
+
 // Hex numbers are parsed digit by digit from the right; a value with more
 // than 8 digits shifted an int by 32 or more (UBSan, found by the UI smoke
 // walks). Digits past the 8th are now ignored, as a 32-bit value has no room
@@ -336,6 +521,32 @@ TEST_CASE("FitIniFile hex values: 32-bit range and zero padding")
 	unsigned char byteValue = 0;
 	REQUIRE(fit.readIdUChar("ByteValue", byteValue) == NO_ERR);
 	CHECK(byteValue == 0x7F);
+}
+
+// An in-memory file (every FST entry is one) copied whatever was asked for:
+// a wolfman-MC2X model whose loader reads 25 bytes past its end read past the
+// heap buffer (ASan). A read now stops at the end and zero-fills the rest.
+TEST_CASE("File::read of an in-memory file stops at its end")
+{
+	char image[4] = {'a', 'b', 'c', 'd'};
+	File f;
+	REQUIRE(f.open(image, (int)sizeof(image)) == NO_ERR);
+
+	unsigned char buf[8];
+	memset(buf, 'x', sizeof(buf));
+	CHECK(f.read(buf, 2) == 2);
+	CHECK(memcmp(buf, "ab", 2) == 0);
+
+	memset(buf, 'x', sizeof(buf));
+	CHECK(f.read(buf, 6) == 2);
+	CHECK(memcmp(buf, "cd\0\0\0\0", 6) == 0);
+	CHECK(buf[6] == 'x');
+
+	memset(buf, 'x', sizeof(buf));
+	CHECK(f.read(buf, 3) == 0);
+	CHECK(memcmp(buf, "\0\0\0", 3) == 0);
+	CHECK(f.getLogicalPosition() == 4);
+	f.close();
 }
 
 } // TEST_SUITE("FileStack")

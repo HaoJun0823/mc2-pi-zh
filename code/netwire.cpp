@@ -81,15 +81,20 @@ namespace {
 
 // The name goes into the game's chat and player lists, which are 2001 code with
 // signed char: printable ASCII only, and no % in case one reaches a format string.
-bool validName(const std::string& name)
+// The same goes for any text a message carries, at its own length.
+bool carriable(char c)
 {
-	if (name.size() > MAX_NAME_LENGTH)
+	const uint8_t b = static_cast<uint8_t>(c);
+	return b >= 0x20u && b <= 0x7Eu && b != '%';
+}
+
+bool validName(const std::string& name, size_t maxLength = MAX_NAME_LENGTH)
+{
+	if (name.size() > maxLength)
 		return false;
-	for (char c : name) {
-		const uint8_t b = static_cast<uint8_t>(c);
-		if (b < 0x20u || b > 0x7Eu || b == '%')
+	for (char c : name)
+		if (!carriable(c))
 			return false;
-	}
 	return true;
 }
 
@@ -187,7 +192,7 @@ bool peekType(const void* data, size_t size, MessageType& type)
 	if (size < 1)
 		return false;
 	const uint8_t t = *static_cast<const uint8_t*>(data);
-	if (t < static_cast<uint8_t>(MessageType::Hello) || t > static_cast<uint8_t>(MessageType::EndGame))
+	if (t < static_cast<uint8_t>(MessageType::Hello) || t > static_cast<uint8_t>(MessageType::Chat))
 		return false;
 	type = static_cast<MessageType>(t);
 	return true;
@@ -212,10 +217,33 @@ uint32_t hashBytes(uint32_t hash, const void* data, size_t size)
 	return hash;
 }
 
+// A map's name goes into a path on the machine that receives it, so only what a map's file is
+// called: every stock mission fits. Nothing that leads out of the missions, nothing a file system
+// reads as another file (a space at either end, on Windows), and none of Windows' devices.
+static bool validMapName(const std::string& name)
+{
+	if (!validName(name))
+		return false;
+	std::string lower;
+	for (char c : name) {
+		const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+		if (!letter && !(c >= '0' && c <= '9') && c != '_' && c != '-' && c != ' ')
+			return false;
+		lower += (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+	}
+	if (!name.empty() && (name.front() == ' ' || name.back() == ' '))
+		return false;
+	if (lower == "con" || lower == "prn" || lower == "aux" || lower == "nul")
+		return false;
+	if (lower.size() == 4 && (lower.compare(0, 3, "com") == 0 || lower.compare(0, 3, "lpt") == 0) && lower[3] >= '0' && lower[3] <= '9')
+		return false;
+	return true;
+}
+
 static bool validAnnounce(const LanAnnounce& m)
 {
 	return m.gamePort != 0 && m.maxPlayers >= 1 && m.maxPlayers <= MAX_PLAYERS && m.numPlayers <= m.maxPlayers
-		&& validName(m.name) && validName(m.map) && !m.map.empty();
+		&& validName(m.name) && validMapName(m.map);	// a lobby's map can still be to choose
 }
 
 bool encode(const LanQuery& m, std::vector<uint8_t>& out)
@@ -253,6 +281,7 @@ bool encode(const LanAnnounce& m, std::vector<uint8_t>& out)
 	w.u8(m.numPlayers);
 	w.u8(m.maxPlayers);
 	w.u8(m.inProgress ? 1 : 0);
+	w.u8(m.lobby ? 1 : 0);
 	w.u8(static_cast<uint8_t>(m.name.size()));
 	w.bytes(m.name.data(), m.name.size());
 	w.u8(static_cast<uint8_t>(m.map.size()));
@@ -260,10 +289,10 @@ bool encode(const LanAnnounce& m, std::vector<uint8_t>& out)
 	return true;
 }
 
-static bool readShortText(Reader& in, std::string& text)
+static bool readShortText(Reader& in, std::string& text, size_t maxLength = MAX_NAME_LENGTH)
 {
 	const size_t length = in.u8();
-	if (!in.ok() || length > MAX_NAME_LENGTH || length > in.remaining())
+	if (!in.ok() || length > maxLength || length > in.remaining())
 		return false;
 	text.resize(length);
 	return (length == 0) || in.bytes(&text[0], length);
@@ -282,12 +311,288 @@ bool decode(const void* data, size_t size, LanAnnounce& m)
 	m.numPlayers = in.u8();
 	m.maxPlayers = in.u8();
 	const uint8_t inProgress = in.u8();
-	if (!in.ok() || inProgress > 1)
+	const uint8_t lobby = in.u8();
+	if (!in.ok() || inProgress > 1 || lobby > 1)
 		return false;
 	m.inProgress = (inProgress != 0);
+	m.lobby = (lobby != 0);
 	if (!readShortText(in, m.name) || !readShortText(in, m.map))
 		return false;
 	return in.finished() && validAnnounce(m);
+}
+
+static bool validLobbyState(const LobbyState& m)
+{
+	if (m.maxPlayers < 1 || m.maxPlayers > MAX_PLAYERS || m.players.size() > m.maxPlayers
+		|| !validMapName(m.map) || m.timeLimit < NO_TIME_LIMIT || m.resourcePoints < 0 || (m.flags & ~LOBBY_ALL_FLAGS) != 0
+		|| m.cBills < 0 || m.dropWeight < 0)
+		return false;
+	bool slotTaken[MAX_PLAYERS] = {};
+	for (const LobbyPlayer& player : m.players) {
+		if (player.slot >= MAX_PLAYERS || slotTaken[player.slot] || !validName(player.name)
+			|| player.team >= MAX_PLAYERS || player.baseColor >= MAX_LOBBY_COLORS || player.stripeColor >= MAX_LOBBY_COLORS
+			|| player.cBills < 0)
+			return false;
+		slotTaken[player.slot] = true;
+	}
+	return true;
+}
+
+bool encode(const LobbyState& m, std::vector<uint8_t>& out)
+{
+	out.clear();
+	if (!validLobbyState(m))
+		return false;
+	Writer w(out);
+	w.u8(static_cast<uint8_t>(MessageType::LobbyState));
+	w.u32(m.revision);
+	w.u8(m.maxPlayers);
+	w.u8(static_cast<uint8_t>(m.map.size()));
+	w.bytes(m.map.data(), m.map.size());
+	w.u32(m.mapHash);
+	w.u32(static_cast<uint32_t>(m.timeLimit));
+	w.u32(static_cast<uint32_t>(m.resourcePoints));
+	w.u16(m.flags);
+	w.u32(static_cast<uint32_t>(m.cBills));
+	w.u32(static_cast<uint32_t>(m.dropWeight));
+	w.u8(static_cast<uint8_t>(m.players.size()));
+	for (const LobbyPlayer& player : m.players) {
+		w.u8(player.slot);
+		w.u8(static_cast<uint8_t>(player.name.size()));
+		w.bytes(player.name.data(), player.name.size());
+		w.u8(player.team);
+		w.u8(player.baseColor);
+		w.u8(player.stripeColor);
+		w.u8(player.ready ? 1 : 0);
+		w.u32(static_cast<uint32_t>(player.cBills));
+	}
+	return true;
+}
+
+bool decode(const void* data, size_t size, LobbyState& m)
+{
+	if (size > MAX_MESSAGE_SIZE)
+		return false;
+	Reader in(data, size);
+	if (!expectType(in, MessageType::LobbyState))
+		return false;
+	m.revision = in.u32();
+	m.maxPlayers = in.u8();
+	if (!readShortText(in, m.map))
+		return false;
+	m.mapHash = in.u32();
+	m.timeLimit = static_cast<int32_t>(in.u32());
+	m.resourcePoints = static_cast<int32_t>(in.u32());
+	m.flags = in.u16();
+	m.cBills = static_cast<int32_t>(in.u32());
+	m.dropWeight = static_cast<int32_t>(in.u32());
+	const size_t count = in.u8();
+	if (!in.ok() || count > MAX_PLAYERS)
+		return false;
+	m.players.clear();
+	for (size_t i = 0; i < count; i++) {
+		LobbyPlayer player;
+		player.slot = in.u8();
+		if (!readShortText(in, player.name))
+			return false;
+		player.team = in.u8();
+		player.baseColor = in.u8();
+		player.stripeColor = in.u8();
+		const uint8_t ready = in.u8();
+		player.cBills = static_cast<int32_t>(in.u32());
+		if (!in.ok() || ready > 1)
+			return false;
+		player.ready = (ready != 0);
+		m.players.push_back(player);
+	}
+	return in.finished() && validLobbyState(m);
+}
+
+static bool validLobbyChoice(const LobbyChoice& m)
+{
+	return m.team < MAX_PLAYERS && m.baseColor < MAX_LOBBY_COLORS && m.stripeColor < MAX_LOBBY_COLORS && validName(m.name);
+}
+
+bool encode(const LobbyChoice& m, std::vector<uint8_t>& out)
+{
+	out.clear();
+	if (!validLobbyChoice(m))
+		return false;
+	Writer w(out);
+	w.u8(static_cast<uint8_t>(MessageType::LobbyChoice));
+	w.u32(m.revision);
+	w.u8(m.team);
+	w.u8(m.baseColor);
+	w.u8(m.stripeColor);
+	w.u8(m.ready ? 1 : 0);
+	w.u32(m.mapHash);
+	w.u8(static_cast<uint8_t>(m.name.size()));
+	w.bytes(m.name.data(), m.name.size());
+	return true;
+}
+
+bool decode(const void* data, size_t size, LobbyChoice& m)
+{
+	if (size > MAX_MESSAGE_SIZE)
+		return false;
+	Reader in(data, size);
+	if (!expectType(in, MessageType::LobbyChoice))
+		return false;
+	m.revision = in.u32();
+	m.team = in.u8();
+	m.baseColor = in.u8();
+	m.stripeColor = in.u8();
+	const uint8_t ready = in.u8();
+	m.mapHash = in.u32();
+	if (!readShortText(in, m.name) || !in.finished() || ready > 1)
+		return false;
+	m.ready = (ready != 0);
+	return validLobbyChoice(m);
+}
+
+static bool validLobbyLaunch(const LobbyLaunch& m)
+{
+	if (m.numPlayers < 1 || m.numPlayers > MAX_PLAYERS)
+		return false;
+	bool taken[MAX_PLAYERS] = {};
+	int count = 0;
+	for (uint8_t commander : m.commanders) {
+		if (commander == NO_COMMANDER)
+			continue;
+		if (commander >= m.numPlayers || taken[commander])
+			return false;
+		taken[commander] = true;
+		count++;
+	}
+	return count == m.numPlayers;
+}
+
+bool encode(const LobbyLaunch& m, std::vector<uint8_t>& out)
+{
+	out.clear();
+	if (!validLobbyLaunch(m))
+		return false;
+	Writer w(out);
+	w.u8(static_cast<uint8_t>(MessageType::LobbyLaunch));
+	w.u8(m.numPlayers);
+	w.bytes(m.commanders, MAX_PLAYERS);
+	return true;
+}
+
+bool decode(const void* data, size_t size, LobbyLaunch& m)
+{
+	if (size > MAX_MESSAGE_SIZE)
+		return false;
+	Reader in(data, size);
+	if (!expectType(in, MessageType::LobbyLaunch))
+		return false;
+	m.numPlayers = in.u8();
+	if (!in.bytes(m.commanders, MAX_PLAYERS))
+		return false;
+	return in.finished() && validLobbyLaunch(m);
+}
+
+// a name to look up in the data: as a player's name, longer, and never empty
+static bool validForceText(const std::string& text)
+{
+	return !text.empty() && validName(text, MAX_FORCE_TEXT_LENGTH);
+}
+
+static bool validForce(const Force& m)
+{
+	if (m.commander >= MAX_PLAYERS || m.units.size() > MAX_FORCE_UNITS)
+		return false;
+	for (const ForceUnit& unit : m.units)
+		if (!validForceText(unit.chassis) || !validForceText(unit.pilot))
+			return false;
+	return true;
+}
+
+bool encode(const Force& m, std::vector<uint8_t>& out)
+{
+	out.clear();
+	if (!validForce(m))
+		return false;
+	Writer w(out);
+	w.u8(static_cast<uint8_t>(MessageType::Force));
+	w.u8(m.commander);
+	w.u8(static_cast<uint8_t>(m.units.size()));
+	for (const ForceUnit& unit : m.units) {
+		w.u8(static_cast<uint8_t>(unit.chassis.size()));
+		w.bytes(unit.chassis.data(), unit.chassis.size());
+		w.u8(unit.variant);
+		w.u8(static_cast<uint8_t>(unit.pilot.size()));
+		w.bytes(unit.pilot.data(), unit.pilot.size());
+	}
+	return true;
+}
+
+bool decode(const void* data, size_t size, Force& m)
+{
+	if (size > MAX_MESSAGE_SIZE)
+		return false;
+	Reader in(data, size);
+	if (!expectType(in, MessageType::Force))
+		return false;
+	m.commander = in.u8();
+	const size_t count = in.u8();
+	if (!in.ok() || count > MAX_FORCE_UNITS)
+		return false;
+	m.units.clear();
+	for (size_t i = 0; i < count; i++) {
+		ForceUnit unit;
+		if (!readShortText(in, unit.chassis, MAX_FORCE_TEXT_LENGTH))
+			return false;
+		unit.variant = in.u8();
+		if (!readShortText(in, unit.pilot, MAX_FORCE_TEXT_LENGTH))
+			return false;
+		m.units.push_back(std::move(unit));
+	}
+	return in.finished() && validForce(m);
+}
+
+static bool validChat(const Chat& m)
+{
+	return m.from < MAX_PLAYERS && (m.team < MAX_PLAYERS || m.team == CHAT_EVERYONE)
+		&& (m.flags & ~CHAT_ABOUT_PLAYER) == 0 && !m.text.empty() && validName(m.text, MAX_CHAT_TEXT_LENGTH);
+}
+
+bool encode(const Chat& m, std::vector<uint8_t>& out)
+{
+	out.clear();
+	if (!validChat(m))
+		return false;
+	Writer w(out);
+	w.u8(static_cast<uint8_t>(MessageType::Chat));
+	w.u8(m.from);
+	w.u8(m.team);
+	w.u8(m.flags);
+	w.u8(static_cast<uint8_t>(m.text.size()));
+	w.bytes(m.text.data(), m.text.size());
+	return true;
+}
+
+bool decode(const void* data, size_t size, Chat& m)
+{
+	if (size > MAX_MESSAGE_SIZE)
+		return false;
+	Reader in(data, size);
+	if (!expectType(in, MessageType::Chat))
+		return false;
+	m.from = in.u8();
+	m.team = in.u8();
+	m.flags = in.u8();
+	if (!readShortText(in, m.text, MAX_CHAT_TEXT_LENGTH))
+		return false;
+	return in.finished() && validChat(m);
+}
+
+std::string chatText(const char* typed)
+{
+	std::string text;
+	for (; typed && *typed && text.size() < MAX_CHAT_TEXT_LENGTH; typed++)
+		text += carriable(*typed) ? *typed : '?';
+	return text;
 }
 
 bool encode(const Hello& m, std::vector<uint8_t>& out)

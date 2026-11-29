@@ -14,6 +14,8 @@
 #include"mclib.h"
 #endif
 
+#include"mc2xart.h"
+
 #ifndef MISSION_H
 #include"mission.h"
 #include"mercmode.h"
@@ -120,6 +122,9 @@
 #include<gameos.hpp>
 #include "benchdirector.h"
 #include "utils/vr_controls.h"
+#include "utils/vr_eye.h"
+#include<utils/str_bounded.h>
+#include"mc2xunits.h"
 
 //----------------------------------------------------------------------------------
 // Macro Definitions
@@ -440,6 +445,9 @@ long Mission::update (void)
 		// Update length of time scenario has been running.
 		if (!missionInterface->isPaused() || MPlayer )
 		{
+			// wolfman-MC2X's airlift and supply carriers
+			mc2xunits::update(frameLength);
+
 			//First Frame we just set LastTimeGetTime.
 			// After that, it increments based on System Time.
 			// NOT the crazy GameOS frameRate.
@@ -500,10 +508,14 @@ long Mission::update (void)
 		
 		BenchStage("interface",ProfileTime(MCTimeInterfaceUpdate,missionInterface->update()));
 
-		// VR: the controllers' command buttons are for here, not for typing in
-		// a menu's text box or skipping a movie
+		// VR and the touch screen: the controllers' command buttons and the
+		// touch command bar are for here, not for typing in a menu's text box
+		// or skipping a movie
 		if (!missionInterface->isPaused() || missionInterface->isPausedWithoutMenu())
+		{
 			gos_VRMissionTakesOrders();
+			gos_TouchMissionTakesOrders();
+		}
 
 		// -benchscenario: scripted battle and camera; after the interface
 		// (input) and before the camera update, so its camera wins
@@ -535,7 +547,14 @@ long Mission::update (void)
 #ifdef USE_PATH_COST_TABLE
 		GlobalMoveMap[0]->resetPathCostTable();
 #endif
-		BenchStage("paths",ProfileTime(MCTimePathManagerUpdate,PathManager->update()));
+		if (gos_PathsOnWorker())
+		{
+			PathManager->queueForWorker();
+		}
+		else
+		{
+			BenchStage("paths",ProfileTime(MCTimePathManagerUpdate,PathManager->update()));
+		}
 
 		if (KillAmbientLight) {
 	//		ambientRed<<16)+(ambientGreen<<8)+ambientBlue;
@@ -829,11 +848,61 @@ static float vrGroundHeight (void*, float x, float y)
 	return land->getTerrainElevation(position);
 }
 
-static void vrPickWorld (void)
+//VR: the point in the world the controller's ray picked this frame, for the
+//orders (vrWorldPickPoint): the mouse goes where it shows on the game
+//camera's screen, but finding the ground under the mouse again goes through
+//the terrain's tiles and can land elsewhere, far off on the tabletop
+static bool vrPickValid = false;
+static Stuff::Vector3D vrPickPoint;
+
+bool vrWorldPickPoint (Stuff::Vector3D &point)
 {
+	if (!vrPickValid)
+		return false;
+	point = vrPickPoint;
+	return true;
+}
+
+//VR on the tabletop: how much of the game's screen about its centre the
+//interface leaves clear, which the game camera keeps the table inside
+//(Camera::setCameraOrigin), so no point on the table shows under the panel,
+//where picking it would click the panel; measured once a second, as buttons
+//come and go
+extern float vrTableClearRadius;
+
+static bool vrPanelAt (int x, int y, void *missionGui)
+{
+	return ((MissionInterfaceManager *)missionGui)->isOverPanel(x,y);
+}
+
+static void vrMeasureTableClear (MissionInterfaceManager *missionGui)
+{
+	static long framesToMeasure = 0;
+	if (!gos_GetVRTabletop() || !missionGui || --framesToMeasure > 0)
+		return;
+	framesToMeasure = 60;
+	const float radius = vr_eye::clearRadius(Environment.screenWidth,Environment.screenHeight,vrPanelAt,missionGui);
+	if (radius != vrTableClearRadius && gos_VRPickLog())
+		printf("[VR] the interface leaves %.0f pixels clear about the screen's centre\n",radius);
+	vrTableClearRadius = radius;
+}
+
+static void vrPickWorld (MissionInterfaceManager *missionGui)
+{
+	vrMeasureTableClear(missionGui);
+	vrPickValid = false;
 	float position[3], orientation[4];
 	if (!gos_GetVRPointerRay(position,orientation))
 		return;
+	//a phone's tabletop: a finger on the interface drawn over the battle
+	//picks nothing, and the mouse stays under it
+	float touchX = 0.0f, touchY = 0.0f;
+	if (gos_GetVRTouchPoint(&touchX,&touchY) && missionGui &&
+		missionGui->isOverInterface((long)(touchX * Environment.screenWidth),(long)(touchY * Environment.screenHeight)))
+	{
+		gos_SetVRWorldPointer(false,0.0f,0.0f,0.0f);
+		return;
+	}
 	Stuff::Vector3D origin, direction;
 	float unitsPerMetre = 1.0f;
 	if (!eye || !land || !eye->vrRayToWorld(position,orientation,origin,direction,unitsPerMetre))
@@ -852,17 +921,38 @@ static void vrPickWorld (void)
 		MoverPtr mover = ObjectManager->getMover(i);
 		if (!mover || !mover->getExists() || mover->isDestroyed())
 			continue;
-		// a mech is 10 to 12 m tall, a vehicle about 4 m (0.2 m a world unit)
-		const float halfHeight = mover->isMech() ? 30.0f : 12.0f;
-		Stuff::Vector3D centre = mover->getPosition();
-		centre.z += halfHeight;
-		const float c[3] = {centre.x, centre.y, centre.z};
+		// a sphere about the box the unit's selection box is projected from,
+		// so the point the game's picking gets is on the unit whatever its
+		// size or height: power armour, a copter in flight. Without a box: a
+		// mech is 10 to 12 m tall, a vehicle about 4 m (0.2 m a world unit).
+		float c[3] = {0.0f, 0.0f, 0.0f};
+		float radius = 0.0f;
+		AppearancePtr appearance = mover->getAppearance();
+		Stuff::Vector3D corner0, corner1;
+		// (an empty box, never filled from a shape, would aim at the feet)
+		if (appearance && appearance->worldSelectBox(corner0,corner1) && (corner0.z != corner1.z))
+		{
+			const float lo[3] = {corner0.x, corner0.y, corner0.z};
+			const float hi[3] = {corner1.x, corner1.y, corner1.z};
+			// no smaller than the old vehicle sphere (about 3 m): small units
+			// stay easy to point at, and the aim point is the box's centre
+			vr_controls::boxPickSphere(lo,hi,12.0f * 1.2f,c,radius);
+		}
+		else
+		{
+			const float halfHeight = mover->isMech() ? 30.0f : 12.0f;
+			const Stuff::Vector3D position = mover->getPosition();
+			c[0] = position.x;
+			c[1] = position.y;
+			c[2] = position.z + halfHeight;
+			radius = halfHeight * 1.2f;
+		}
 		float distance = 0.0f;
-		if (vr_controls::rayHitsSphere(o,d,c,halfHeight * 1.2f,distance) && (!hit || (distance < best)))
+		if (vr_controls::rayHitsSphere(o,d,c,radius,distance) && (!hit || (distance < best)))
 		{
 			hit = true;
 			best = distance;
-			target = centre;
+			target = Stuff::Vector3D(c[0],c[1],c[2]);
 		}
 	}
 	// buildings: a ray meeting a wall must stop there, or the point it picks is
@@ -908,6 +998,8 @@ static void vrPickWorld (void)
 	}
 	gos_SetVRWorldPointer(true,screen.x / Environment.screenWidth,screen.y / Environment.screenHeight,
 		best / unitsPerMetre);
+	vrPickValid = true;
+	vrPickPoint = target;
 }
 
 //----------------------------------------------------------------------------------
@@ -926,8 +1018,7 @@ long Mission::render (void)
 			eye->ambientBlue = 0xFF;
 		}
 		BenchStage("world_render",eye->renderWorld());
-		vrPickWorld();
-		GameMap->clearCellDebugs(0);
+		vrPickWorld(missionInterface);
 	
 		//-----------------------------------------------------
 		// FOG time.  Set Render state to FOG on!
@@ -1549,9 +1640,9 @@ long Mission::addMover (MoverInitData* moveSpec, LogisticsMech* mechData)
 	MoverInitData mData;
 	memset(&mData,0,sizeof(MoverInitData));
 	
-	strncpy(mData.pilotFileName,mechData->getPilot()->getFileName(),49);
+	copyBounded(mData.pilotFileName,mechData->getPilot()->getFileName());
 	strcpy(mData.brainFileName,"pbrain");
-	strncpy(mData.csvFileName,mechData->getFileName(),50);
+	copyBounded(mData.csvFileName,mechData->getFileName());
 	
 	mData.rosterIndex = 255;
 	mData.objNumber = mechData->getFitID();
@@ -1584,7 +1675,7 @@ long Mission::addMover (MoverInitData* moveSpec, LogisticsMech* mechData)
 	if (mMech->getObjectClass() != BATTLEMECH)
 		STOP(("LogisticsMech was not a MECH!!"));
 
-	strcpy( ((BattleMech*)mMech)->variantName, mechData->getName() );
+	copyBounded( ((BattleMech*)mMech)->variantName, mechData->getName() );
 		
 	long totalComponents = mechData->getComponentCount();
 
@@ -1768,6 +1859,13 @@ bool IsGateDisabled (int objectWID) {
 	if (objectWID < 1)
 		return(false);
 	GameObjectPtr obj = ObjectManager->getByWatchID(objectWID);
+	// A destroyed gate is rubble, locked open with its cells clear
+	// (Gate::destroyGate, or GameObjectManager::load for one destroyed at the
+	// start); isDisabled() is also true for destroyed objects, so
+	// without this the long-route search closed its area for good and long
+	// orders never went through it (the 2001 code did the same).
+	if (obj && obj->isDestroyed())
+		return(false);
 	if (obj && obj->isDisabled())
 		return(true);
 	// isBuilding() is also true for gates and turrets: use the virtual
@@ -1895,8 +1993,13 @@ void Mission::init (const char *missionName, long loadType, long dropZoneID, Stu
 	gameplayMarked = false;
 	// Omnitech ABL state is per mission
 	ablClearQueuedBrains();
-	if (LogisticsData::instance)
+	if (LogisticsData::instance) {
 		LogisticsData::instance->salvageCraftOverride = -1;
+		LogisticsData::instance->repairTruckOverride = -1;
+		LogisticsData::instance->artilleryPieceOverride = -1;
+		LogisticsData::instance->deployerOverride = -1;
+	}
+	mc2xunits::reset();
 
 	#ifdef LAB_ONLY
 	x=GetCycles();
@@ -2005,13 +2108,11 @@ void Mission::init (const char *missionName, long loadType, long dropZoneID, Stu
 	//----------------------------------------------------------------------
 	// Now that we have some base values, load the master component table...
 	if (!MasterComponent::masterList) {
-		FullPathFileName compFileName;
-		compFileName.init(objectPath,"compbas",".csv");
-#ifdef _DEBUG
-		long loadErr = 
-#endif
-		    MasterComponent::loadMasterList(compFileName, 255, baseSensorRange);
-		gosASSERT(loadErr == NO_ERR);
+		char compFileName[1024];
+		MasterComponent::tableFileName(compFileName, sizeof(compFileName));
+		// without it every unit's weapons and ammo are garbage
+		if (MasterComponent::loadMasterList(compFileName, 255, baseSensorRange) != NO_ERR)
+			STOP(("cannot read the component table %s", compFileName));
 	}
 
 	result = gameSystemFile->readIdUChar("GodMode", godMode);
@@ -2487,7 +2588,9 @@ void Mission::init (const char *missionName, long loadType, long dropZoneID, Stu
 	gosASSERT(library != NULL);
 
 	FullPathFileName libraryFileName2;
-	libraryFileName2.init(missionPath, "corebrain", ".abx");
+	char coreBrainFile[128];	// or wolfman-MC2X's mc2xcore.abx
+	stockOrMC2XFileName(missionPath, "corebrain.abx", coreBrainFile, sizeof(coreBrainFile));
+	libraryFileName2.init(missionPath, coreBrainFile, "");
 	library = ABLi_loadLibrary(libraryFileName2, &numErrors, &numLinesProcessed);
 	gosASSERT(library != NULL);
 	
@@ -3320,26 +3423,34 @@ void Mission::initTGLForMission()
 	if ( !TG_Shape::tglHeap )
 	{
 		//---------------------------------------------------------
-		unsigned long tglHeapSize = 40 * 1024 * 1024;
+		// 128 MB, not 40: room for the larger pools below (about 37 MB) and
+		// the shapes. Reserved, not touched: pages cost memory only once used.
+		unsigned long tglHeapSize = 128 * 1024 * 1024;
 
 		TG_Shape::tglHeap = new UserHeap;
 		TG_Shape::tglHeap->init(tglHeapSize,"TinyGeom");
 		
 		//Start up the TGL RAM pools.
+		// Sixteen times the original sizes: a shape that finds a pool empty is
+		// not drawn that turn (TG_Shape::MultiTransformShape), and in VR, where
+		// every object in range is transformed, mc2_16 at FogPos 75 ran out
+		// before the last mechs, which vanished. mc2_19's battle with shadows
+		// peaks at about a fifth of these (80% of four times, 85% at FogPos 100).
+		tglPoolsWarned = false;
 		colorPool 		= new TG_VertexPool;
-		colorPool->init(30000);
+		colorPool->init(480000);
 		
 		vertexPool 		= new TG_GOSVertexPool;
-		vertexPool->init(30000);
+		vertexPool->init(480000);
 		
 		facePool 		= new TG_DWORDPool;
-		facePool->init(40000);
+		facePool->init(640000);
 		
 		shadowPool 		= new TG_ShadowPool;
-		shadowPool->init(30000);
+		shadowPool->init(480000);
 		
 		trianglePool 	= new TG_TrianglePool;
-		trianglePool->init(20000);
+		trianglePool->init(320000);
 	}
 
 	loadProgress += 4.0f;
@@ -3354,6 +3465,10 @@ void Mission::initTGLForMission()
 //----------------------------------------------------------------------------------
 void Mission::destroy (bool initLogistics)
 {
+	// before anything goes: the worker reads it, and its radio messages need it
+	if (PathManager)
+		PathManager->finishWorker();
+
 	//---------------------------------------------------------------
 	// Shutdown the Mission Interface
 	if (missionInterface)
@@ -3508,6 +3623,12 @@ void Mission::destroy (bool initLogistics)
 		MoverGroup::goalMap = NULL;
 	}
 
+	if (MoverGroup::goalOpenList)
+	{
+		delete MoverGroup::goalOpenList;
+		MoverGroup::goalOpenList = NULL;
+	}
+
 	if (openList)
 	{
 		delete openList;
@@ -3601,6 +3722,8 @@ void Mission::destroy (bool initLogistics)
 	//The flush below will remove this one.
 	Mover::holdFireIconHandle = 0;
 
+	// the mesh list points at shapes and vertex buffers about to go
+	mcTextureManager->clearArrays();
 	mcTextureManager->flush();
 	mcTextureManager->freeVertices();
 	mcTextureManager->freeShapes();

@@ -139,6 +139,7 @@ class File
 		protected:
 
 			void setup (void);
+			void releaseStaleName (void);
 
 		public:
 
@@ -182,6 +183,7 @@ class File
 			int readInt( void );
 
 			long readString (MemoryPtr buffer);
+			// up to maxLength chars, then a terminator: pass the buffer's size - 1
 			long readLine (MemoryPtr buffer, long maxLength);
 			long readLineEx (MemoryPtr buffer, long maxLength);
 

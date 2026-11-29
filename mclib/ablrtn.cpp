@@ -48,6 +48,7 @@
 #ifndef ABLDBUG_H
 #include"abldbug.h"
 #endif
+#include<utils/str_bounded.h>
 
 //***************************************************************************
 
@@ -426,6 +427,7 @@ profile = true;
 	statementStartPtr = NULL;
 	execStatementCount = 0;
 	stack = NULL;
+	stackLimit = NULL;
 	tos = NULL;
 	stackFrameBasePtr = NULL;
 	StaticDataPtr = NULL;
@@ -511,9 +513,14 @@ profile = true;
 
 	//------------------------------
 	// Allocate the runtime stack...
-	stack = (StackItemPtr)ABLStackMallocCallback(sizeof(StackItem) * (runtimeStackSize / sizeof(StackItem)));
+	// runtimeStackSize counts the 2001 build's 4-byte slots; StackItem holds a
+	// pointer, so it is 8 bytes on 64-bit, and the same byte count gave half
+	// the slots while the pushes were checked against a fixed 10240
+	size_t stackSlots = runtimeStackSize / 4;
+	stack = (StackItemPtr)ABLStackMallocCallback(sizeof(StackItem) * stackSlots);
 	if (!stack)
 		ABL_Fatal(0, " ABL: Unable to AblStackHeap->malloc stack ");
+	stackLimit = stack + stackSlots;
 
 	//-----------------------------------
 	// Allocate Eternal Vars Size List...
@@ -714,7 +721,7 @@ int32_t ABLi_preProcess (const char* sourceFileName, long* numErrors, long* numL
 	ifTokenGetElseError(TKN_PERIOD, ABL_ERR_SYNTAX_MISSING_PERIOD);
 
 	while (curToken != TKN_EOF) {
-		syntaxError(TKN_UNEXPECTED_TOKEN);
+		syntaxError(ABL_ERR_SYNTAX_UNEXPECTED_TOKEN);	// was the token code of that name
 		getToken();
 	}
 
@@ -1346,7 +1353,7 @@ void routine (void) {
 		// Add it to the state handle list...
 		if (NumStateHandles == MAX_STATE_HANDLES_PER_MODULE)
 			ABL_Fatal(0, "ABL: too many states in fsm [19 max]");
-		strcpy(StateHandleList[NumStateHandles].name, routineIdPtr->name);
+		copyBounded(StateHandleList[NumStateHandles].name, routineIdPtr->name);
 		StateHandleList[NumStateHandles].state = routineIdPtr;
 		NumStateHandles++;
 	}
@@ -1432,6 +1439,9 @@ SymTableNodePtr functionHeader (void) {
 			syntaxError(ABL_ERR_SYNTAX_REDEFINED_IDENTIFIER);
 		getToken();
 	}
+	else
+		// "function" with no name: the code below needs functionIdPtr
+		syntaxError(ABL_ERR_SYNTAX_MISSING_IDENTIFIER);
 
 	//---------------------
 	// Error synchronize...
@@ -1709,7 +1719,7 @@ void transState (SymTableNodePtr newState) {
 	if (CurFSM) {
 		CurFSM->setPrevState(CurFSM->getState());
 		CurFSM->setState(newState);
-		sprintf(SetStateDebugStr, "%s:%s, line %d", CurModule->getFileName(), newState->name, execLineNumber);
+		snprintf(SetStateDebugStr,sizeof(SetStateDebugStr), "%s:%s, line %d", CurModule->getFileName(), newState->name, execLineNumber);
 		NewStateSet = true;
 	}
 }

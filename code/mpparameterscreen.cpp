@@ -25,6 +25,8 @@ extern bool quitGame;
 #ifndef GAMESOUND_H
 #include"gamesound.h"
 #endif
+#include<utils/str_bounded.h>
+#include"gos_net_lan.h"
 
 #define	MP_PLAYER_PREFS 120
 #define MAP_INFO		121
@@ -217,8 +219,12 @@ void MPParameterScreen::begin()
 	bDisconnectDlg = 0;
 
 	MPlayer->initParametersScreen();
+	mapName = "";	// so a client joining another lobby on the same map shows its picture
 
-	if ( MPlayer->isHost() )
+	// a new lobby has no map yet, and setMission ends the game on one it cannot open
+	if ( !strlen( MPlayer->missionSettings.map ) )
+		;
+	else if ( MPlayer->isHost() )
 		setMission( MPlayer->missionSettings.map, (status != UP && status != NEXT) ? 1 : 0 );
 	else
 		setMissionClientOnly( MPlayer->missionSettings.map );
@@ -433,7 +439,7 @@ int	MPParameterScreen::handleMessage( unsigned long message, unsigned long who)
 							if ( MPlayer->playerList[j].commanderID 
 								== playerParameters[i].getCommanderID() )
 							{
-								sprintf( finalStr, str, MPlayer->playerList[j].name );
+								snprintf(finalStr,sizeof(finalStr), str, MPlayer->playerList[j].name );
 								LogisticsOKDialog::instance()->setText( IDS_DIALOG_OK, IDS_DIALOG_NO, IDS_DIALOG_YES );
 								LogisticsOKDialog::instance()->setText( finalStr );
 								LogisticsOKDialog::instance()->begin();
@@ -602,6 +608,15 @@ void MPParameterScreen::initializeMap ( const char* fileName )
 
 void MPParameterScreen::setMission( const char* fileName, bool resetData )
 {
+	// The map's file name goes to every client in missionSettings.map: cut to
+	// fit, it would name another map or none, so a longer one is refused.
+	if ( strlen( fileName ) >= sizeof( MPlayer->missionSettings.map ) )
+	{
+		PAUSE(( "map file name %s is too long for a network game (%d characters at most)",
+			fileName, (int)sizeof( MPlayer->missionSettings.map ) - 1 ));
+		return;
+	}
+
 	FullPathFileName path;
 	path.init( missionPath, fileName, ".fit" );
 	FitIniFile missionFile;
@@ -609,7 +624,7 @@ void MPParameterScreen::setMission( const char* fileName, bool resetData )
 	if ( NO_ERR != missionFile.open( (char*)(const char*)path ) )
 	{
 		char errorStr[256];
-		sprintf( errorStr, "couldn't open file %s", fileName );
+		snprintf(errorStr,sizeof(errorStr), "couldn't open file %s", fileName );
 		Assert( 0, 0, errorStr );
 		return;
 	}
@@ -640,8 +655,8 @@ void MPParameterScreen::setMission( const char* fileName, bool resetData )
 		
 		gosASSERT( strlen( missionName ) < MAXLEN_MAP_NAME );
 
-		strcpy( MPlayer->missionSettings.map, fileName );
-		strcpy( MPlayer->missionSettings.name, missionName );
+		copyBounded( MPlayer->missionSettings.map, fileName );
+		copyBounded( MPlayer->missionSettings.name, missionName );
 
 			
 		result = missionFile.readIdLong( "ResourcePoints", MPlayer->missionSettings.resourcePoints );
@@ -792,7 +807,11 @@ void MPParameterScreen::update()
 	char str[256];
 	cLoadString( IDS_MP_PARAM_HOST_IP, str, 255 );
 	char IPAddressStr[256];
-	sprintf( IPAddressStr, str, MPlayer->sessionIPAddress );
+	snprintf(IPAddressStr,sizeof(IPAddressStr), str, MPlayer->sessionIPAddress );
+	// a host in WSL behind NAT: only this PC can use that address (the log says more)
+	static const bool behindNat = gos_net::wslBehindNat();
+	if ( behindNat && MPlayer->isHost() && MPlayer->sessionIPAddress[0] )
+		strncat( IPAddressStr, " (WSL)", sizeof(IPAddressStr) - strlen(IPAddressStr) - 1 );
 	textObjects[11].setText( IPAddressStr );
 
 	if ( !bWaitingToStart && MPlayer->missionSettings.inProgress )
@@ -822,7 +841,13 @@ void MPParameterScreen::update()
 			else
 				LogisticsData::instance->setPurchaseFile( pPurchaseFiles[faction] );
 			LogisticsData::instance->setCurrentMission( MPlayer->missionSettings.map );
-			MPlayer->sendMissionSetup(0, 6, NULL);
+			if ( !MPlayer->launchNetLobby() )
+			{
+				MPlayer->setInProgress( false );
+				delayTime = 0.f;
+				bWaitingToStart = 0;
+				return;
+			}
 
 			status = NEXT;
 			
@@ -1126,9 +1151,11 @@ void MPParameterScreen::update()
 
 			getButton( MP_QUICKSTART )->disable( 0 );
 
-			getButton( MP_LOCKGAME )->showGUIWindow( true );
-			getButton( MP_BOOTPLAYER )->showGUIWindow( true );
-			getButton( MP_BOOTPLAYER )->disable( false );
+			// not in a network game yet
+			getButton( MP_LOCKGAME )->showGUIWindow( false );
+			getButton( MP_BOOTPLAYER )->showGUIWindow( false );
+			if ( getButton( 102/*add ai player*/ ) )
+				getButton( 102/*add ai player*/ )->showGUIWindow( false );
 
 
 
@@ -1144,6 +1171,14 @@ void MPParameterScreen::update()
 			
 		}
 		
+		// Players buy designer variants from their faction's list: no mech lab changes or all tech yet.
+		static const int unusedButtons[] = { MP_ALLTECH, MP_VARIANTS };
+		for ( int i = 0; i < (int)(sizeof(unusedButtons) / sizeof(unusedButtons[0])); i++ )
+		{
+			if ( getButton( unusedButtons[i] ) )
+				getButton( unusedButtons[i] )->showGUIWindow( false );
+		}
+
 		int oldEditFocus = -1;
 		for ( int i = 0; i < editCount; i++ )
 		{
@@ -1511,7 +1546,7 @@ void MPParameterScreen::setHostLeftDlg( const char* playerName )
 	char formatStr[256];
 
 	cLoadString( IDS_PLAYER_LEFT, leaveStr, 255 );
-	sprintf( formatStr, leaveStr, playerName );
+	snprintf(formatStr,sizeof(formatStr), leaveStr, playerName );
 
 	LogisticsOneButtonDialog::instance()->setText( IDS_PLAYER_LEFT,
 					IDS_DIALOG_OK, IDS_DIALOG_OK );
@@ -1937,16 +1972,9 @@ void aPlayerParams::update()
 	}
 	else
 	{
-		if ( MPlayer->isHost() )
-		{
-			CBillsSpinnerUpButton.showGUIWindow( 1 );
-			CBillsSpinnerDownButton.showGUIWindow( 1 );
-		}
-		else
-		{
-			CBillsSpinnerUpButton.showGUIWindow( 0 );
-			CBillsSpinnerDownButton.showGUIWindow( 0 );
-		}
+		// nobody spends C-Bills until there is mech selection
+		CBillsSpinnerUpButton.showGUIWindow( 0 );
+		CBillsSpinnerDownButton.showGUIWindow( 0 );
 		teamNumberDropList.disable( 0 );
 		factionDropList.disable( 0 );
 		rects[2].showGUIWindow( 1 );
@@ -2009,7 +2037,7 @@ void aPlayerParams::update()
 
 		if ( (commanderID == MPlayer->commanderID || MPlayer->isHost() ) )
 		{
-			edit.setReadOnly( 0 );
+			edit.setReadOnly( 1 );
 			bool bHasFocus = edit.hasFocus();
 			edit.update();
 			if ( bHasFocus && !edit.hasFocus() )
@@ -2209,6 +2237,7 @@ int aPlayerParams::handleMessage( unsigned long message, unsigned long who )
 				
 			 	MC2Player* pInfo = MPlayer->getPlayerInfo( commanderID );
 				pInfo->cBills += increment;
+				MPlayer->sendPlayerUpdate( 0, 5, commanderID );
 				
 				char text[256];
 				sprintf(text, "%ld", pInfo->cBills/5000 * (5) ); // need to round to nearest 5000
@@ -2224,6 +2253,7 @@ int aPlayerParams::handleMessage( unsigned long message, unsigned long who )
 
 				MC2Player* pInfo = MPlayer->getPlayerInfo( commanderID );
 				pInfo->cBills -= increment;
+				MPlayer->sendPlayerUpdate( 0, 5, commanderID );
 
 				char text[256];
 				sprintf(text, "%ld", pInfo->cBills/5000 * (5) );

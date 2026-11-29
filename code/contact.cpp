@@ -41,6 +41,7 @@
 #endif
 
 #include<gameos.hpp>
+#include"mc2xunits.h"
 
 //***************************************************************************
 
@@ -175,6 +176,8 @@ void SensorSystem::setShutdown (bool setting) {
 				MoverPtr mover = (MoverPtr)ObjectManager->get(contacts[i] & 0x7FFF);
 				if (contacts[i] & VISUAL_CONTACT_FLAG) {
 					master->removeContact(this, mover);
+					// still on this sensor's list: keep its link (the team cleared it)
+					mover->getContactInfo()->sensors[id] = i;
 					i++;
 					}
 				else
@@ -262,6 +265,10 @@ long SensorSystem::calcContactStatus (MoverPtr mover) {
 	if (mover->getFlag(OBJECT_FLAG_REMOVED)) {
 		return(CONTACT_NONE);
 	}
+
+	// wolfman-MC2X's hidden ID: an enemy cannot tell what the unit is
+	if (mover->getTeam() && owner->getTeam()->isEnemy(mover->getTeam()) && mc2xunits::idHidden(mover))
+		return(CONTACT_NONE);
 
 	//----------------------------------------------------------
 	//If object we are looking for is at the edge, NO CONTACT!!
@@ -395,6 +402,8 @@ void SensorSystem::addContact (MoverPtr mover, bool visual) {
 		contacts[numContacts] = mover->getHandle();
 		if (visual)
 			contacts[numContacts] |= VISUAL_CONTACT_FLAG;
+		// the link, which the team sets too, but not while this sensor is shut down
+		mover->getContactInfo()->sensors[id] = numContacts;
 		if (notShutdown)
 			master->addContact(this, mover, numContacts, visual ? CONTACT_VISUAL :  getSensorQuality());
 		numContacts++;
@@ -430,6 +439,11 @@ void SensorSystem::removeContact (long contactIndex) {
 
 	MoverPtr contact = (MoverPtr)ObjectManager->get(contacts[contactIndex] & 0x7FFF);
 	Assert(contact != NULL, contacts[contactIndex] & 0x7FFF, " SensorSystem.removeContact: bad contact ");
+	// The team clears the link too, but not while this sensor is shut down; a
+	// stale link let a later scan write this mover over another one's slot, and
+	// the team then uncounted a contact it never counted.
+	if (contact)
+		contact->getContactInfo()->sensors[id] = 255;
 	
 	numContacts--;
 	if ((numContacts > 0) && (contactIndex != numContacts)) {
@@ -1073,8 +1087,10 @@ void TeamSensorSystem::removeContact (SensorSystemPtr sensor, MoverPtr contact) 
 
 	ContactInfoPtr contactInfo = contact->getContactInfo();
 	contactInfo->sensors[sensor->id] = 255;
+	Assert(contactInfo->contactCount[teamId] != 0, 0, "FUDGE");
+	if (contactInfo->contactCount[teamId] == 0)
+		return;		// never counted: do not wrap the count to 255
 	contactInfo->contactCount[teamId]--;
-	Assert(contactInfo->contactCount[teamId] != 255, 0, "FUDGE");
 
 	if (contactInfo->contactCount[teamId] == 0) {
 		long contactIndex = contactInfo->teams[teamId];
@@ -1159,6 +1175,7 @@ void SensorSystemManager::operator delete (void* us) {
 
 long SensorSystemManager::init (bool debug) {
 
+	toldPoolEmpty = false;
 	if (MAX_SENSORS < 2)
 		Fatal(0, " Way too few sensors in Sensor System Manager! ");
 
@@ -1233,8 +1250,14 @@ SensorSystemPtr SensorSystemManager::newSensor (void) {
 	// that guarded callers (mech.cpp:3350 stub-chassis fallback) survive
 	// gracefully.  Unguarded callers in normal load paths never hit this
 	// because they only fire when a COMPONENT_FORM_SENSOR is present.
-	if (!freeSensors)
+	if (!freeSensors) {
+		// most callers do not check: say why the crash that follows happens
+		if (!toldPoolEmpty) {
+			fprintf(stderr, "SensorSystemManager: all %d sensor systems in use (MAX_SENSORS)\n", MAX_SENSORS);
+			toldPoolEmpty = true;
+		}
 		return nullptr;
+	}
 
 	freeSensors--;
 

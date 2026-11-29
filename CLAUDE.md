@@ -1,11 +1,15 @@
 # MC2 (pi-port)
 
-A maintained update of the MechCommander 2 open-source engine (alariq's
-Linux/Windows port): fixes, mod support, tests and CI for 64-bit Linux and
-Windows, plus the Raspberry Pi 4/400 through an OpenGL ES 3.1 renderer, and
-Meta Quest 2 VR in development (`planning/future-features/VR-TABLETOP.md`).
-Desktop GL stays the default everywhere but the Pi. The main branch is
-`pi-port` (historical name; it is the default branch).
+MechCommander 2 in VR: the focus is the standalone Meta Quest 2 build
+(Android, OpenXR, GLES 3.1), playable today
+(`planning/future-features/VR-TABLETOP.md`). It sits on a maintained update
+of the MechCommander 2 open-source engine (alariq's Linux/Windows port):
+fixes, mod support (Omnitech, MC2X), LAN multiplayer, tests and CI. The
+flat builds (Windows, Linux x64 and arm64, the Raspberry Pi 4/400 through
+the same OpenGL ES 3.1 renderer) are kept working as cross-platform extras;
+a change must not break them. Desktop GL stays the default everywhere but
+the Pi and the Quest. The main branch is `pi-port` (historical name, from
+where the work started; it is the default branch).
 
 ## Repos, remotes and upstream policy
 
@@ -120,11 +124,15 @@ tests on each, and validates the shaders on every push to `pi-port` and every PR
 code, on x64 desktop GL, arm64 GLES, and x64 under ASan + UBSan. The multiplayer battles
 run with them nightly, on demand and on PRs that change multiplayer code
 (`scripts/ci_multiplayer.sh`); other code PRs run the two-process battle only sanitized,
-without the game modes.
+without the game modes. Nightly and on-demand runs add the rest of the campaign, the other
+multiplayer maps and, on the sanitized job, a 250 ms, 5% loss battle and repeats of the
+support battle.
 `ci.yml` also runs the unit tests under ASan + UBSan and cppcheck on changed
 files; both workflows skip a push that changes only docs or only merges
 `pi-port` in (`scripts/ci_skip.sh`);
-`.github/workflows/static.yml` runs cppcheck on the whole tree nightly. New
+`.github/workflows/static.yml` runs cppcheck on the whole tree nightly;
+`.github/workflows/fuzz.yml` runs the libFuzzer targets nightly and on PRs that
+change the fuzzed readers (`tests/unit/fuzz/README.md`). New
 code builds with `-Wall -Wextra -Werror` (`.claude/rules/build-conventions.md`). See `.claude/rules/` for the
 detailed conventions.
 
@@ -143,13 +151,16 @@ detailed conventions.
   `buildShaderHeader()`; shader files never contain `#version`.
 - **The whole engine builds with `-DLINUX_BUILD`, on Windows too.** `PLATFORM_WINDOWS`
   is the real "this is MSVC" flag. `PATH_SEPARATOR` is therefore `/` everywhere.
-- **Networking is a vertical slice, with no UI.** `-nethost <players> -netlisten [port]`
+- **Networking has the original screens for a game on the local network** (main menu, Multiplayer: host, browse, or TCP/IP to join
+  by address, which a PC in WSL needs as its NAT hides it from the network; then the parameters screen, with the map's own units or, with Quickstart off, the mech bay; chat through the 2001 chat window), and flags:
+  `-nethost <players> -netlisten [port]`
   and `-netjoin <address>[:port]` play a mission between processes (or, for a host that cannot
   be reached, as in WSL, `-netcall <address>` and `-netjoin wait`; to find a host on the local
-  network, `-netjoin lan`) (`multplyr.cpp`, `code/netsession.*`, `code/netwire.*`, `code/netlan.*`,
+  network, `-netjoin lan`; add `-netlobby` for a lobby with nobody at the screen, where the client
+  hears the map from the host) (`multplyr.cpp`, `code/netsession.*`, `code/netwire.*`, `code/netlan.*`, `code/netlobby.*`,
   `GameOS/gameos/gos_net*`); `-nethost` alone runs a
-  host's code with no network. `code/mp*.cpp` are still UI stubs, and the `MultiPlayer`
-  methods behind the lobby are empty. `cmake/mc2_gns.cmake` downloads and builds the libraries
+  host's code with no network. Mech selection's screens and most of the `MultiPlayer`
+  stage messages behind them are still empty. `cmake/mc2_gns.cmake` downloads and builds the libraries
   (`-DMC2_NET=OFF` leaves them out).
 
 ## Testing
@@ -166,8 +177,10 @@ and run tests:
 
 Details in `.claude/rules/agent-workflow.md`. In short:
 
-- **One worktree per session or feature**, off the latest `pi-port`, with its
-  own build directories.
+- **Two permanent worktrees per session**, `../mc2-wt<N>a` and `b`, claimed
+  with `git worktree lock` and kept with their build directories. Each new
+  branch starts off the latest `pi-port` inside a free one, so builds stay
+  incremental.
 - **Every commit:** `scripts/check.sh --build-dir <dir>`: incremental build,
   unit tests, shader validation, cppcheck on changed files, diff hygiene.
 - **Every 3 to 5 commits:** push to a draft PR (opened after the first
@@ -175,8 +188,8 @@ Details in `.claude/rules/agent-workflow.md`. In short:
   build matrix and the five-mission smoke; never wait for green to start
   review. Local `check.sh --level batch` only for crash debugging or
   GLES-only changes.
-- **The PR:** `/code-review high` on the branch alongside CI on the last
-  push; mark it ready when both are done.
+- **The PR:** `/simplify` and `/code-review high` on the branch, started with
+  the last push, not after CI is green; mark it ready when both are done.
 
 Once coverage is measured, the threshold is a **ratchet**:
 

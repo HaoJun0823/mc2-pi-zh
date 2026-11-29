@@ -1,3 +1,4 @@
+#include <atomic>
 #include "gameos.hpp"
 #include "toolos.hpp"
 #include "memorymanager.hpp" // gos_Heap
@@ -130,8 +131,8 @@ double __stdcall gos_GetHiResTime()
 ////////////////////////////////////////////////////////////////////////////////
 
 static const int g_hepsStackSize = 128;
-static gos_Heap* g_heapsStack[g_hepsStackSize];
-static int g_heapStackPointer = -1;
+static thread_local gos_Heap* g_heapsStack[g_hepsStackSize];
+static thread_local int g_heapStackPointer = -1;
 
 ////////////////////////////////////////////////////////////////////////////////
 HGOSHEAP __stdcall gos_CreateMemoryHeap(char const* HeapName, DWORD MaximumSize/* = 0*/, HGOSHEAP parentHeap/* = ParentClientHeap*/)
@@ -262,6 +263,20 @@ bool __stdcall gos_IsAutomatedRun()
     return g_automated_run;
 }
 
+// here, not in gameosmain.cpp: the error box (gameos_debugging.cpp) reads it,
+// and the data tools link that file without the game's main loop
+static bool g_in_background = false;
+
+void gos_SetInBackground(bool background)
+{
+    g_in_background = background;
+}
+
+bool __stdcall gos_IsInBackground()
+{
+    return g_in_background;
+}
+
 // -bench named stages and -benchfov: set up and read by gameosmain.cpp, here
 // for the same reason (mclib's TG_MultiShape times a stage)
 static bool g_bench_stages_on = false;
@@ -309,6 +324,18 @@ void __stdcall gos_BenchStageStop(int id)
 {
     if(id >= 0 && id < (int)frame_stats::kMaxStages)
         g_bench_stage_ms[id] += timing::ticks2ms(timing::gettickcount() - g_bench_stage_start[id]);
+}
+
+static std::atomic<bool> g_game_step_held_back(false);
+
+void __stdcall gos_SetGameStepHeldBack(bool heldBack)
+{
+    g_game_step_held_back = heldBack;
+}
+
+bool __stdcall gos_GameStepHeldBack()
+{
+    return g_game_step_held_back;
 }
 
 float __stdcall gos_GetBenchFOV()
@@ -533,7 +560,7 @@ void __stdcall gos_LoadDataFromRegistry( const char* keyName, void* pData, DWORD
 
     const char* config_dir = getenv("XDG_CONFIG_HOME");
     if(config_dir == NULL) {
-        sprintf(cfg_dir, "%s/%s", home_dir, g_user_base_config_dir);
+        snprintf(cfg_dir,sizeof(cfg_dir), "%s/%s", home_dir, g_user_base_config_dir);
     } else {
         strncpy(cfg_dir, config_dir, 1023);
         cfg_dir[cfg_dir_size-1] = '\0';

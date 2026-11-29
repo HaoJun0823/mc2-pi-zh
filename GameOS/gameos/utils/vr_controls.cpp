@@ -151,10 +151,15 @@ bool rayHitsGround(const float origin[3], const float dir[3], float (*height)(vo
     auto above = [&](float t) {
         return origin[2] + t * dir[2] - height(context, origin[0] + t * dir[0], origin[1] + t * dir[1]);
     };
+    // starts under the ground (on the tabletop the hand can be inside a
+    // hill): from where it comes out
     float tNear = 0.0f;
-    if(above(tNear) <= 0.0f)
-        return false;       // starts under the ground
-    for(float tFar = step; tNear < maxDistance; tFar += step) {
+    while(above(tNear) <= 0.0f) {
+        tNear += step;
+        if(tNear >= maxDistance)
+            return false;
+    }
+    for(float tFar = tNear + step; tNear < maxDistance; tFar += step) {
         tFar = std::min(tFar, maxDistance);
         if(above(tFar) <= 0.0f) {
             // the crossing is between tNear and tFar
@@ -210,6 +215,17 @@ bool rayHitsBox(const float origin[3], const float dir[3], const float boxMin[3]
     if(leaving)
         *leaving = leave;
     return true;
+}
+
+void boxPickSphere(const float corner0[3], const float corner1[3], float minRadius, float centre[3],
+                   float& radius)
+{
+    float largest = 0.0f;
+    for(int i = 0; i < 3; ++i) {
+        centre[i] = (corner0[i] + corner1[i]) * 0.5f;
+        largest = std::max(largest, std::fabs(corner1[i] - corner0[i]) * 0.5f);
+    }
+    radius = std::max(minRadius, largest * 1.2f);
 }
 
 float yawOf(const float orientation[4])
@@ -279,6 +295,117 @@ uint32_t stickActions(const float leftStick[2], const float rightStick[2], uint3
     else if(ahead < 0)
         actions |= PAN_DOWN;
     return actions;
+}
+
+int scrollSteps(StickScroll& scroll, float stickY, double seconds)
+{
+    const int direction = axisDirection(stickY, scroll.direction > 0, scroll.direction < 0);
+    if(direction == 0) {
+        scroll.direction = 0;
+        return 0;
+    }
+    // a new push, or straight over to the other way: a step at once
+    if(direction != scroll.direction) {
+        scroll.direction = direction;
+        scroll.next = seconds + kScrollDelay;
+        return direction;
+    }
+    int steps = 0;
+    while(seconds >= scroll.next && steps < kScrollMaxSteps) {
+        ++steps;
+        scroll.next += 1.0 / kScrollRate;
+    }
+    // a long frame: carry on at the rate from now, not with a backlog
+    if(seconds >= scroll.next)
+        scroll.next = seconds + 1.0 / kScrollRate;
+    return direction * steps;
+}
+
+void headRelativeStick(const float stick[2], float headYaw, float game[2])
+{
+    // seen from above, x right and y ahead: turning left turns the stick
+    // anticlockwise
+    const float c = std::cos(headYaw);
+    const float s = std::sin(headYaw);
+    game[0] = c * stick[0] - s * stick[1];
+    game[1] = s * stick[0] + c * stick[1];
+    // stickActions tests each axis on its own, so a push turned part way
+    // shares itself out and can fall under the threshold on both (0.6 at 45
+    // degrees is 0.42 each): stretch it so the larger axis carries the whole
+    // push, and the thresholds act on how far the stick is pushed
+    const float larger = std::max(std::fabs(game[0]), std::fabs(game[1]));
+    if(larger > 0.0f) {
+        const float stretch = std::sqrt(stick[0] * stick[0] + stick[1] * stick[1]) / larger;
+        game[0] *= stretch;
+        game[1] *= stretch;
+    }
+}
+
+uint32_t pressEvents(PressPattern& press, bool down, double seconds, bool hasLong)
+{
+    uint32_t events = 0;
+    if(down && !press.down) {
+        press.down = true;
+        press.downAt = seconds;
+        press.used = false;
+        if(press.clickUpAt >= 0.0 && seconds - press.clickUpAt <= kDoubleClick) {
+            events |= PRESS_DOUBLE;
+            press.used = true;
+        } else if(!hasLong) {
+            events |= PRESS_CLICK;
+        }
+    } else if(down) {
+        if(hasLong && !press.used && seconds - press.downAt >= kLongPress) {
+            events |= PRESS_LONG;
+            press.used = true;
+        }
+    } else if(press.down) {
+        press.down = false;
+        if(!press.used && hasLong)
+            events |= PRESS_CLICK;
+        press.clickUpAt = press.used ? -1.0 : seconds;
+    }
+    return events;
+}
+
+bool chordPress(Chord& chord, bool modifier, bool button)
+{
+    const bool pressed = modifier && button && !chord.buttonWas;
+    if(pressed) {
+        chord.modifierUsed = true;
+        chord.buttonInChord = true;
+    }
+    if(!button)
+        chord.buttonInChord = false;
+    if(!modifier)
+        chord.modifierUsed = false;
+    chord.buttonWas = button;
+    return pressed;
+}
+
+void pushTap(TapQueue& queue, const KeyTap& tap)
+{
+    if(queue.count < TapQueue::kSize)
+        queue.taps[queue.count++] = tap;
+}
+
+const KeyTap* currentTap(TapQueue& queue, uint32_t samples)
+{
+    if(queue.count == 0)
+        return nullptr;
+    if(!queue.holding) {
+        queue.holding = true;
+        queue.since = samples;
+        return &queue.taps[0];
+    }
+    if(samples == queue.since)
+        return &queue.taps[0];
+    // read: let it go, and the next one waits a frame
+    for(int i = 1; i < queue.count; ++i)
+        queue.taps[i - 1] = queue.taps[i];
+    --queue.count;
+    queue.holding = false;
+    return nullptr;
 }
 
 }

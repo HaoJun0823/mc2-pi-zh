@@ -373,6 +373,24 @@ TEST_CASE("world pick: a ray up, or one that runs out, meets nothing") {
 	CHECK_FALSE(vr_controls::rayHitsGround(origin, level, testGround, nullptr, 25.0f, 400.0f, distance));
 }
 
+TEST_CASE("world pick: a ray from inside the ground comes out and meets it further on") {
+	// the tabletop: the hand can be inside a hill on the table. From (0, 0, 5),
+	// under the ground at 10, a ray rising at 45 degrees comes out and never
+	// meets the ground again
+	const float s = std::sqrt(0.5f);
+	const float origin[3] = {0.0f, 0.0f, 5.0f};
+	const float out[3] = {s, 0.0f, s};
+	float distance = 0.0f;
+	CHECK_FALSE(vr_controls::rayHitsGround(origin, out, testGround, nullptr, 25.0f, 5000.0f, distance));
+	// from inside the wall (x > 500, ground at 50), down along -x at 45
+	// degrees: out of the wall's face at x = 500 (z 25), then down onto the
+	// low ground (10) at x = 485
+	const float inWall[3] = {520.0f, 0.0f, 45.0f};
+	const float downOut[3] = {-s, 0.0f, -s};
+	REQUIRE(vr_controls::rayHitsGround(inWall, downOut, testGround, nullptr, 5.0f, 5000.0f, distance));
+	CHECK(distance * s == doctest::Approx(35.0f).epsilon(0.01));
+}
+
 TEST_CASE("world pick: spheres are hit on their near side, missed beside, ignored behind") {
 	const float origin[3] = {0.0f, 0.0f, 0.0f};
 	const float dir[3] = {1.0f, 0.0f, 0.0f};
@@ -430,6 +448,34 @@ TEST_CASE("rayHitsBox: where a ray first meets a box") {
 	CHECK_FALSE(vr_controls::rayHitsBox(inside, along, boxMin, boxMax, distance));
 }
 
+TEST_CASE("boxPickSphere: centred on a unit's box, sized by it") {
+	// a mech-sized box: 60 tall, the sphere 1.2 times its largest half extent
+	const float mechMin[3] = {-10.0f, -8.0f, 0.0f};
+	const float mechMax[3] = {10.0f, 8.0f, 60.0f};
+	float centre[3] = {0.0f, 0.0f, 0.0f};
+	float radius = 0.0f;
+	vr_controls::boxPickSphere(mechMin, mechMax, 10.0f, centre, radius);
+	CHECK(centre[0] == doctest::Approx(0.0f));
+	CHECK(centre[1] == doctest::Approx(0.0f));
+	CHECK(centre[2] == doctest::Approx(30.0f));
+	CHECK(radius == doctest::Approx(36.0f));
+
+	// power armour: a small box low down, so the centre is on it, not 6 m up;
+	// the sphere is no smaller than minRadius
+	const float paMin[3] = {102.0f, 48.0f, 5.0f};
+	const float paMax[3] = {106.0f, 52.0f, 15.0f};
+	vr_controls::boxPickSphere(paMin, paMax, 10.0f, centre, radius);
+	CHECK(centre[0] == doctest::Approx(104.0f));
+	CHECK(centre[1] == doctest::Approx(50.0f));
+	CHECK(centre[2] == doctest::Approx(10.0f));
+	CHECK(radius == doctest::Approx(10.0f));
+
+	// corners given either way round (rotated or mirrored boxes)
+	vr_controls::boxPickSphere(paMax, paMin, 1.0f, centre, radius);
+	CHECK(centre[2] == doctest::Approx(10.0f));
+	CHECK(radius == doctest::Approx(6.0f));
+}
+
 TEST_CASE("sticks: small deflections do nothing, full ones give their direction") {
 	const float centre[2] = {0.0f, 0.0f};
 	const float nudge[2] = {0.2f, -0.2f};
@@ -469,6 +515,64 @@ TEST_CASE("sticks: turning wins over panning and zoom (turning holds shift, whic
 	CHECK(vr_controls::stickActions(up, upRight, 0) == vr_controls::ROTATE_RIGHT);
 }
 
+TEST_CASE("sticks: the left stick pans the way the head faces, not the game camera") {
+	const float centre[2] = {0.0f, 0.0f};
+	const float up[2] = {0.0f, 1.0f};
+	const float right[2] = {1.0f, 0.0f};
+	float game[2];
+
+	// facing straight ahead: as it is
+	vr_controls::headRelativeStick(up, 0.0f, game);
+	CHECK(game[0] == doctest::Approx(0.0f));
+	CHECK(game[1] == doctest::Approx(1.0f));
+
+	// turned left (positive yaw, as yawOf): ahead of the head is the game's left
+	vr_controls::headRelativeStick(up, 0.5f * kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == vr_controls::PAN_LEFT);
+	// and the head's right is the game's ahead
+	vr_controls::headRelativeStick(right, 0.5f * kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == vr_controls::PAN_UP);
+
+	// turned round: pushing ahead pans the game's down, not up (the inverted pan)
+	vr_controls::headRelativeStick(up, kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == vr_controls::PAN_DOWN);
+	vr_controls::headRelativeStick(up, -kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == vr_controls::PAN_DOWN);
+
+	// half way between: both keys, the nearest of the eight directions
+	vr_controls::headRelativeStick(up, -0.25f * kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == (vr_controls::PAN_UP | vr_controls::PAN_RIGHT));
+
+	// a small deflection stays small, whatever the heading
+	const float nudge[2] = {0.2f, 0.2f};
+	vr_controls::headRelativeStick(nudge, 1.0f, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == 0u);
+}
+
+TEST_CASE("sticks: a part push pans at any heading") {
+	const float centre[2] = {0.0f, 0.0f};
+	float game[2];
+	// past the start threshold, but turned 45 degrees each axis alone would
+	// be under it (0.42): the push still pans, both ways at once
+	const float push[2] = {0.0f, 0.6f};
+	vr_controls::headRelativeStick(push, 0.25f * kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == (vr_controls::PAN_UP | vr_controls::PAN_LEFT));
+	// a little off ahead is still ahead alone
+	vr_controls::headRelativeStick(push, 0.15f, game);
+	CHECK(vr_controls::stickActions(game, centre, 0) == vr_controls::PAN_UP);
+	// under the start threshold nothing starts, at any heading
+	const float light[2] = {0.0f, 0.45f};
+	for (int i = 0; i < 16; ++i) {
+		vr_controls::headRelativeStick(light, (float)i * kPi / 8.0f, game);
+		CHECK(vr_controls::stickActions(game, centre, 0) == 0u);
+	}
+	// a push let back to over the stop threshold keeps panning, diagonally too
+	const uint32_t upLeft = vr_controls::PAN_UP | vr_controls::PAN_LEFT;
+	const float held[2] = {0.0f, 0.4f};
+	vr_controls::headRelativeStick(held, 0.25f * kPi, game);
+	CHECK(vr_controls::stickActions(game, centre, upLeft) == upLeft);
+}
+
 }
 
 TEST_CASE("a beam to a far pick still has a valid orientation")
@@ -501,4 +605,188 @@ TEST_CASE("a beam to a far pick still has a valid orientation")
 	}
 	INFO("worst at step ", worst);
 	CHECK(worstError < 0.001f);
+}
+
+TEST_SUITE("VRControls") {
+
+namespace {
+
+// feeds one button through a press pattern: each step is (down, seconds)
+uint32_t step(vr_controls::PressPattern& p, bool down, double t, bool hasLong)
+{
+	return vr_controls::pressEvents(p, down, t, hasLong);
+}
+
+}
+
+TEST_CASE("press patterns: without a long press a click fires on the way down")
+{
+	vr_controls::PressPattern p;
+	CHECK(step(p, true, 1.0, false) == vr_controls::PRESS_CLICK);
+	CHECK(step(p, true, 2.0, false) == 0u);		// held: nothing more, ever
+	CHECK(step(p, false, 2.1, false) == 0u);
+}
+
+TEST_CASE("press patterns: with a long press the click waits for the release")
+{
+	vr_controls::PressPattern p;
+	CHECK(step(p, true, 1.0, true) == 0u);
+	CHECK(step(p, true, 1.2, true) == 0u);
+	CHECK(step(p, false, 1.3, true) == vr_controls::PRESS_CLICK);
+}
+
+TEST_CASE("press patterns: a long press fires once while held, and no click")
+{
+	vr_controls::PressPattern p;
+	CHECK(step(p, true, 1.0, true) == 0u);
+	CHECK(step(p, true, 1.49, true) == 0u);
+	CHECK(step(p, true, 1.5, true) == vr_controls::PRESS_LONG);
+	CHECK(step(p, true, 2.5, true) == 0u);
+	CHECK(step(p, false, 2.6, true) == 0u);
+	// and a quick press after it is a click, not a double
+	CHECK(step(p, true, 2.7, true) == 0u);
+	CHECK(step(p, false, 2.8, true) == vr_controls::PRESS_CLICK);
+}
+
+TEST_CASE("press patterns: a double click is a click, then a double on the second press")
+{
+	vr_controls::PressPattern p;
+	CHECK(step(p, true, 1.0, true) == 0u);
+	CHECK(step(p, false, 1.1, true) == vr_controls::PRESS_CLICK);
+	CHECK(step(p, true, 1.35, true) == vr_controls::PRESS_DOUBLE);
+	CHECK(step(p, true, 2.0, true) == 0u);		// no long press on the second press
+	CHECK(step(p, false, 2.1, true) == 0u);		// nor a click
+	// a third press soon after is a click again
+	CHECK(step(p, true, 2.2, true) == 0u);
+	CHECK(step(p, false, 2.3, true) == vr_controls::PRESS_CLICK);
+}
+
+TEST_CASE("press patterns: a slow second press is two clicks")
+{
+	vr_controls::PressPattern p;
+	step(p, true, 1.0, false);
+	step(p, false, 1.1, false);
+	CHECK(step(p, true, 1.45, false) == vr_controls::PRESS_CLICK);
+	CHECK(step(p, false, 1.5, false) == 0u);
+	CHECK(step(p, true, 1.7, false) == vr_controls::PRESS_DOUBLE);
+}
+
+TEST_CASE("chords: the button with the modifier held, repeated until the modifier is let go")
+{
+	vr_controls::Chord c;
+	CHECK_FALSE(vr_controls::chordPress(c, true, false));
+	CHECK_FALSE(c.modifierUsed);
+	CHECK(vr_controls::chordPress(c, true, true));
+	CHECK(c.modifierUsed);
+	CHECK(c.buttonInChord);
+	CHECK_FALSE(vr_controls::chordPress(c, true, true));	// held: once
+	CHECK_FALSE(vr_controls::chordPress(c, true, false));
+	CHECK_FALSE(c.buttonInChord);
+	CHECK(c.modifierUsed);
+	CHECK(vr_controls::chordPress(c, true, true));		// again, modifier still held
+	vr_controls::chordPress(c, true, false);
+	CHECK_FALSE(vr_controls::chordPress(c, false, false));
+	CHECK_FALSE(c.modifierUsed);
+}
+
+TEST_CASE("taps: held until the game reads the keyboard, then a frame up before the next")
+{
+	vr_controls::TapQueue q;
+	CHECK(vr_controls::currentTap(q, 5) == nullptr);
+	vr_controls::KeyTap e;
+	e.key = 8;
+	vr_controls::KeyTap grave;
+	grave.key = 53;
+	grave.shift = true;
+	vr_controls::pushTap(q, e);
+	vr_controls::pushTap(q, grave);
+	// several headset frames before the game's next step: still E
+	for (int frame = 0; frame < 3; ++frame)
+	{
+		const vr_controls::KeyTap* t = vr_controls::currentTap(q, 5);
+		REQUIRE(t != nullptr);
+		CHECK(t->key == 8);
+	}
+	// the game read it: up for a frame, then the next one
+	CHECK(vr_controls::currentTap(q, 6) == nullptr);
+	const vr_controls::KeyTap* t = vr_controls::currentTap(q, 6);
+	REQUIRE(t != nullptr);
+	CHECK(t->key == 53);
+	CHECK(t->shift);
+	CHECK(vr_controls::currentTap(q, 6) != nullptr);
+	CHECK(vr_controls::currentTap(q, 7) == nullptr);
+	CHECK(vr_controls::currentTap(q, 8) == nullptr);
+}
+
+TEST_CASE("taps: a full queue drops the newest")
+{
+	vr_controls::TapQueue q;
+	for (int i = 1; i <= vr_controls::TapQueue::kSize + 2; ++i)
+	{
+		vr_controls::KeyTap t;
+		t.key = i;
+		vr_controls::pushTap(q, t);
+	}
+	CHECK(q.count == vr_controls::TapQueue::kSize);
+	CHECK(q.taps[vr_controls::TapQueue::kSize - 1].key == vr_controls::TapQueue::kSize);
+}
+
+TEST_CASE("chords: the modifier let go first keeps the button out of its own patterns")
+{
+	vr_controls::Chord c;
+	CHECK(vr_controls::chordPress(c, true, true));
+	CHECK_FALSE(vr_controls::chordPress(c, false, true));
+	CHECK_FALSE(c.modifierUsed);
+	CHECK(c.buttonInChord);
+	vr_controls::chordPress(c, false, false);
+	CHECK_FALSE(c.buttonInChord);
+	// pressed alone, it is no chord
+	CHECK_FALSE(vr_controls::chordPress(c, false, true));
+	CHECK_FALSE(c.buttonInChord);
+}
+
+TEST_CASE("stick scroll: a step as the stick goes up or down, then repeats after a pause")
+{
+	vr_controls::StickScroll s;
+	CHECK(vr_controls::scrollSteps(s, 0.0f, 0.0) == 0);
+	CHECK(vr_controls::scrollSteps(s, 0.2f, 0.0) == 0);       // under the threshold
+	// up is a wheel step up, at once
+	CHECK(vr_controls::scrollSteps(s, 0.6f, 1.0) == 1);
+	CHECK(vr_controls::scrollSteps(s, 0.9f, 1.1) == 0);
+	// held past the pause: kScrollRate a second
+	const double first = 1.0 + vr_controls::kScrollDelay;
+	CHECK(vr_controls::scrollSteps(s, 0.9f, first) == 1);
+	CHECK(vr_controls::scrollSteps(s, 0.9f, first + 0.5 / vr_controls::kScrollRate) == 0);
+	CHECK(vr_controls::scrollSteps(s, 0.9f, first + 1.0 / vr_controls::kScrollRate) == 1);
+	// let go, then down: a step down at once
+	CHECK(vr_controls::scrollSteps(s, 0.0f, 2.0) == 0);
+	CHECK(vr_controls::scrollSteps(s, -0.7f, 2.1) == -1);
+	CHECK(vr_controls::scrollSteps(s, -0.7f, 2.2) == 0);
+}
+
+TEST_CASE("stick scroll: the threshold does not flicker, and a reversal steps at once")
+{
+	vr_controls::StickScroll s;
+	CHECK(vr_controls::scrollSteps(s, 0.6f, 0.0) == 1);
+	// sagging to 0.4 still holds it (stops below 0.3, as the camera's sticks)
+	CHECK(vr_controls::scrollSteps(s, 0.4f, 0.1) == 0);
+	CHECK(vr_controls::scrollSteps(s, 0.4f, vr_controls::kScrollDelay) == 1);
+	// straight over to down
+	CHECK(vr_controls::scrollSteps(s, -0.6f, vr_controls::kScrollDelay + 0.01) == -1);
+	CHECK(vr_controls::scrollSteps(s, 0.2f, 1.0) == 0);
+	CHECK(s.direction == 0);
+}
+
+TEST_CASE("stick scroll: a long frame gives a few steps, not a jump")
+{
+	vr_controls::StickScroll s;
+	CHECK(vr_controls::scrollSteps(s, 1.0f, 0.0) == 1);
+	const int steps = vr_controls::scrollSteps(s, 1.0f, 10.0);
+	CHECK(steps >= 1);
+	CHECK(steps <= vr_controls::kScrollMaxSteps);
+	// and it carries on at the rate from there
+	CHECK(vr_controls::scrollSteps(s, 1.0f, 10.0 + 0.5 / vr_controls::kScrollRate) == 0);
+	CHECK(vr_controls::scrollSteps(s, 1.0f, 10.0 + 1.0 / vr_controls::kScrollRate) == 1);
+}
+
 }

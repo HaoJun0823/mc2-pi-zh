@@ -21,11 +21,12 @@
 //
 // Controllers (VR plan, Phase 3): the ray from the hand that last pulled
 // its trigger or grip is the mouse where it meets the quad; the trigger is
-// the left button, the grip the right. Left stick: pan (arrow keys); right
+// the left button, the grip the right. Left stick: pan (arrow keys, turned
+// to where the head faces, vr_controls::headRelativeStick); right
 // stick: turn (shift + left / right) and zoom (keypad + / -). Held while
 // clicking: B waypoints (Ctrl), X run (Space), Y jump (J), left stick click
-// force fire (F). Right stick click selects the visible units (E); the left
-// menu button is Escape. A puts the quad in front
+// force fire (F). Right stick click selects the visible units (E); with Y
+// held it opens chat (Return). The left menu button is Escape. A puts the quad in front
 // of the head; holding A, the left stick raises it (up) or lowers it (down)
 // and makes it larger (right) or smaller (left), and letting go logs the
 // MC2_XR_HUD value to keep. MC2_XR_HUD=distance,
@@ -51,6 +52,8 @@ void eyeImageSize(int eye, int& width, int& height);
 // -1 goes back to the window. False when not in VR (the caller then sets
 // the window's viewport itself).
 bool bindEye(int eye);
+// The colour bindEye clears to, behind the world (0 to 1).
+void setEyeClearColor(float red, float green, float blue);
 // At the end of a frame: shows the frame in the headset and returns true,
 // or returns false when the caller should swap the window instead.
 bool present(int width, int height);
@@ -69,6 +72,20 @@ bool exitRequested();
 double logicStep();
 // An OpenXR session exists (gos_IsVR).
 bool active();
+// The tabletop (MC2_XR_TABLE=1, planning/future-features/AR-TABLETOP.md):
+// eyeViews and pointerRay are in the table's frame (utils/table_anchor.h),
+// with the room shown round it through passthrough where the headset has it.
+// A puts the table at the right controller (set it on the real table), with
+// the interface in front of the head; the right stick zooms the table.
+// MC2_TABLE_SCALE: world metres to a real one (default 600);
+// MC2_TABLE_PLACE=distance,drop: where it goes from the head, in metres.
+bool tabletop();
+float tableScale();
+// The tabletop can be turned on and off as the game runs (the graphics
+// options): a session with eyes. Turning it on puts the table ahead of the
+// head and the room round it, off brings back the battle all round.
+bool tabletopAvailable();
+void setTabletop(bool on);
 // Every frame, before the input is sampled: reads the controllers into
 // GameOS's virtual mouse and keys.
 void pollInput();
@@ -91,6 +108,7 @@ inline void beginFrame() {}
 inline int eyeViews(gosVREyeView*) { return 0; }
 inline void eyeImageSize(int, int& width, int& height) { width = height = 0; }
 inline bool bindEye(int) { return false; }
+inline void setEyeClearColor(float, float, float) {}
 inline bool present(int, int) { return false; }
 inline void hudFrame(bool) {}
 inline bool hudDue() { return true; }
@@ -98,6 +116,10 @@ inline bool hudResting() { return false; }
 inline bool exitRequested() { return false; }
 inline double logicStep() { return 0.0; }
 inline bool active() { return false; }
+inline bool tabletop() { return false; }
+inline float tableScale() { return 1.0f; }
+inline bool tabletopAvailable() { return false; }
+inline void setTabletop(bool) {}
 inline void pollInput() {}
 inline bool pointerActive() { return false; }
 inline void missionTakesOrders() {}

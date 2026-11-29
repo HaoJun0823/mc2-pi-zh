@@ -37,8 +37,20 @@ public:
 	// MechCommander Omnitech's ABL setsalvagecraftenabled / togglesalvagecraft:
 	// -1 = the mission's own setting, 0 / 1 = off / on. Mission::init resets it.
 	int				salvageCraftOverride;
+	// wolfman-MC2X's togglerepairtruck / toggleartillerypiece, the same way
+	int				repairTruckOverride;
+	int				artilleryPieceOverride;
+	// and its toggledeployer / setdeployerenabled
+	int				deployerOverride;
 
 	static LogisticsData*		instance;
+
+	// The object inventory (mechs, vehicles, buildings for logistics and the
+	// Mechlopedia): art/buildings.csv, or wolfman-MC2X's art/mc2x_inv.csv
+	// (same columns) when only that is there.
+	static void inventoryFileName( char* path, size_t pathSize );
+	// The pilot roster: objects/pilots.csv, or MC2X's objects/mc2xpilots.csv.
+	static void pilotListFileName( char* path, size_t pathSize );
 
 	LogisticsComponent* getComponent( int componentID );
 	LogisticsPilot*		getPilot( int pilotID );
@@ -57,6 +69,8 @@ public:
 	LogisticsVariant*	getVariant( int ID );
 	LogisticsVariant*	getVariant( const char* mechName );
 	LogisticsVariant*	getVariant( const char* pCSVFileNaem, int VariantNum );
+	// a variant the data has, not one a player made: by its chassis's file and its number there
+	LogisticsVariant*	getDesignerVariant( const char* chassisFileName, int fileID );
 	int					removeVariant( const char* varName );
 
 
@@ -167,7 +181,8 @@ public:
 
 	int					setCurrentMission( const char* missionName );
 
-	void				startNewCampaign( const char* fileName = "campaign");
+	// false, with the game untouched, when the campaign cannot start
+	bool				startNewCampaign( const char* fileName = "campaign");
 	void				startMultiPlayer();
 	void				setPurchaseFile( const char* fileName );
 
@@ -191,6 +206,11 @@ public:
 	void				appendAvailability(const char* pFileName, bool* availableArray );
 	void				keepPlayedMissionsPilots();
 
+	// Omnitech's hirepilot: puts a pilot from pilots.csv on the player's roster
+	// for good, through later missions' purchase files and the campaign save.
+	// False when no pilot has that file name.
+	bool				hirePilot( const char* pilotFileName );
+
 	bool				skipLogistics();
 	bool				showChooseMission();
 	bool				skipPilotReview();
@@ -204,6 +224,8 @@ public:
 	bool				canHaveAirStrike();
 	bool				canHaveSensorStrike();
 	bool				canHaveMineLayer();
+	// wolfman-MC2X's own support units (mc2xsupport::Switch)
+	bool				canHaveMC2XSupport( int missionSwitch );
 
 	bool				getVideoShown();
 	void				setVideoShown();
@@ -241,6 +263,7 @@ private:
 	MECH_LIST										inventory;
 	COMPONENT_LIST									components;
 	PILOT_LIST										pilots;
+	EList< EString, const EString& >				hiredPilots;	// file names, see hirePilot
 	VEHICLE_LIST									vehicles;
 	BUILDING_LIST									buildings;
 	
@@ -264,6 +287,7 @@ private:
 
 	void initComponents();
 	void initPilots();
+	void reapplyHiredPilots();
 	void initVariants();
 
 	void addVehicle( long fitID, PacketFile& objectFile, float scale );
