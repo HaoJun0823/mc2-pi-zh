@@ -32,7 +32,13 @@ Out (for now):
 
 - New terrain. Needs an editor; see "Gaps" item 1 and open questions.
 - New unit types, models or textures.
-- Voice acting and movies. Text messages and `"STANDIN"` stand in.
+- Recorded voice acting and filmed or rendered movies. Narration and stills
+  built by script are in: the media spike (2026-11-29,
+  `campaigns/testbed/media/`, findings 14 to 18 in its README) makes an
+  intro, a briefing and radio calls from spoken lines and still images with
+  ffmpeg, played through the stock hooks (`PreVideo`, `Video`, `PlayBIK`)
+  with no engine change. The media skill writes the lines and picks the
+  images; a person chooses the voice and image providers.
 - Multiplayer missions.
 
 ## Affected areas
@@ -258,4 +264,6 @@ context in one pass).
 - Which sourcebooks you own as PDFs, for the skills to read locally.
 - Distribution: BattleTech names are Topps/Catalyst trademarks; check
   Catalyst's fan-content policy before a campaign is published.
-- Voice: text only, or generated voice lines (cost, quality, licensing)?
+- Voice and images: which providers (the spike used Windows speech voices
+  and stock art as stand-ins), at what cost, under what licence; character
+  consistency across stills.

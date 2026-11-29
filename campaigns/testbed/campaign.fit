@@ -12,7 +12,8 @@ st FinalVideo = ""
 l NumberToComplete = 1
 l MissionCount = 1
 st OperationFile = "MCL_CM_op1_1"
-st Video = ""
+st PreVideo = "tb_intro.bik"
+st Video = "tb_brief"
 l Tune = 22
 
 [Group0Mission0]

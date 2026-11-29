@@ -453,7 +453,7 @@ st ActivateFlagID = "0"
 b ResetStatusOnFlag = FALSE
 st ResetStatusFlagID = ""
 ul NumConditions = 1
-ul NumActions = 2
+ul NumActions = 3
 ul NumFailureConditions = 0
 ul NumFailureActions = 0
 st ObjectiveModel = ""
@@ -481,7 +481,14 @@ b Value = TRUE
 [Team0Objective0Action1]
 ul ActionSpecies = 2
 st ActionSpeciesString = "DisplayTextMessage"
-st Message = "Airfield in sight. The depot hangar is north of the runway: level it."
+st Message = "Flash: Airfield in sight, no welcome party yet. The hangar is north of the runway."
+
+// Radio call: the comms window plays data/movies/tb_radio1.mpg with
+// data/sound/tb_radio1.wav (built by media/build_media.sh).
+[Team0Objective0Action2]
+ul ActionSpecies = 0
+st ActionSpeciesString = "PlayBIK"
+st AVIFileName = "data\movies\tb_radio1.bik"
 
 [Team0Objective1]
 st Title = "2. Destroy the Hangar"
@@ -501,7 +508,7 @@ st ActivateFlagID = "0"
 b ResetStatusOnFlag = FALSE
 st ResetStatusFlagID = ""
 ul NumConditions = 1
-ul NumActions = 2
+ul NumActions = 3
 ul NumFailureConditions = 0
 ul NumFailureActions = 0
 st ObjectiveModel = ""
@@ -522,6 +529,11 @@ ul CellX = 156
 ul CellY = 225
 ul Commander = 1
 
+[Team0Objective1Action2]
+ul ActionSpecies = 0
+st ActionSpeciesString = "PlayBIK"
+st AVIFileName = "data\movies\tb_radio2.bik"
+
 [Team0Objective1Action0]
 ul ActionSpecies = 4
 st ActionSpeciesString = "SetBooleanFlag"
@@ -531,7 +543,7 @@ b Value = TRUE
 [Team0Objective1Action1]
 ul ActionSpecies = 2
 st ActionSpeciesString = "DisplayTextMessage"
-st Message = "Hangar down. Sensors show a relief lance coming from the north. Hold the field."
+st Message = "Chopper: Hangar's burning! Three Mech signatures to the north, closing fast."
 
 [Team0Objective2]
 st Title = "3. Destroy the Relief Lance"
@@ -551,7 +563,7 @@ st ActivateFlagID = "1"
 b ResetStatusOnFlag = FALSE
 st ResetStatusFlagID = ""
 ul NumConditions = 3
-ul NumActions = 1
+ul NumActions = 2
 ul NumFailureConditions = 0
 ul NumFailureActions = 0
 st ObjectiveModel = ""
@@ -587,7 +599,12 @@ ul Commander = 1
 [Team0Objective2Action0]
 ul ActionSpecies = 2
 st ActionSpeciesString = "DisplayTextMessage"
-st Message = "Relief lance destroyed. The depot is ours."
+st Message = "Flash: That's the last of them. Depot's gone and the lance is intact."
+
+[Team0Objective2Action1]
+ul ActionSpecies = 0
+st ActionSpeciesString = "PlayBIK"
+st AVIFileName = "data\movies\tb_radio3.bik"
 
 [Team0Objective3]
 st Title = "Destroy the Hangar Guards"

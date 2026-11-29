@@ -32,8 +32,11 @@ Secondary: destroy the two hover tanks guarding the field
 | `warriors/tb_01_wave.abl` | Relief lance brain: wait for objective 2 (index 1), then patrol to the airfield and hold it |
 | `warriors/tb_autoplay.abl` | Test only (`--autoplay`): the player's units play the objectives themselves |
 | `purchase_tb01.fit` | What logistics sells before the mission |
-| `campaign.fit` | A one-group campaign holding tb_01 |
-| `install.sh` | Assembles and copies it all into a game directory |
+| `campaign.fit` | A one-group campaign holding tb_01, with an intro (`PreVideo`) and a briefing (`Video`) |
+| `install.sh` | Assembles and copies it all into a game directory (`--media` also builds the media) |
+| `media/lines.txt` | The spoken lines: id, voice, text |
+| `media/voice.ps1` | Speaks them with Windows voices into `media/voice/<id>.wav` (stand-ins) |
+| `media/build_media.sh` | Turns the voice lines and stock art into the movies and radio WAVs |
 
 ## Install and run
 
@@ -118,3 +121,49 @@ relief lance 101.0 s, won.
     the PC screenshots had only been of front-end screens. The validator must
     check that the color map's textures exist, and a review of a new mission
     needs an in-game screenshot (`-bench` with `MC2_SHOT_FRAME`).
+
+## Media (the spike)
+
+Voice and stills, no engine changes: does narration plus still images, built
+by script, carry a briefing and radio chatter? The images and voices here are
+stand-ins (stock art and Windows speech voices); real art and recordings drop
+in as replacement files.
+
+| Movie | Plays | Hook | Built from |
+|---|---|---|---|
+| `tb_intro.mpg` (640x360, 15 s) | full screen at New Campaign | group `PreVideo` | planet, map pan, the lance's mech-lab schematics; narrator (George) |
+| `tb_brief.mpg` (512x512, 23 s) | mission selection's video pane | group `Video` | the map with markers, panning drop point, airfield, north; commander (Susan) |
+| `tb_radioN.mpg` (256x144, 8-9 s) | the in-mission comms window | objective `PlayBIK` action | the pilot's portrait card; radio-filtered voice (Hazel; George pitched down for Chopper) |
+
+To redo a line: change `media/lines.txt`, run `media/voice.ps1` (Windows),
+or drop a recording in as `media/voice/<id>.wav`, then `install.sh --media`.
+
+Seen working on Linux desktop GL (Xvfb captures and an in-game screenshot):
+the intro plays full screen with its captions, and the first radio call plays
+in the comms window as the airfield objective completes. The briefing in
+mission selection was not caught on screen (the UI walk moves on too fast);
+the code path is the stock one (`MissionSelectionScreen::begin`). Sound not
+heard: the headless runs have no audio device. Pushed to a Quest 3, not yet
+watched there.
+
+What it found:
+
+14. **Movies are MPEG-1 at `data/movies/<name>.mpg`**, read straight from
+    disk by pl_mpeg (`code/mc2movie.cpp`), whatever extension the data names
+    (`.bik` in stock files). Stock recipe: `mpeg1video` + `mp2`
+    (`mc2srcdata/build_scripts/movie.mk`). The engine scales any size, so new
+    movies can be sharper than stock's 320x180 intros and 128x72 comms clips.
+15. **Three hooks cover cutscene, briefing and radio**: group `PreVideo`
+    (full screen), group `Video` (mission selection), objective `PlayBIK`
+    (comms window, one at a time). The last two take their sound from
+    `data/sound/<name>.wav` when it exists (22,050 Hz mono, as stock), else
+    from the movie. `PlayWAV` plays a sound alone.
+16. **ffmpeg 8's `drawtext` draws each line break as a box glyph**, so
+    captions are drawn by ImageMagick and laid over; this install's
+    ImageMagick policy also refuses `label:@file`.
+17. **The win's radio call may be cut short**: the mission ends about 5 s
+    after its last objective, and the call is 8 s.
+18. **A loose `data/campaign/campaign.fit` is listed twice** in the New
+    Campaign dialog (the disk scan and the built-in default both add it).
+    Installed under another name (`testbed.fit`, as on the Quest) it is listed
+    once, next to the stock campaign.
