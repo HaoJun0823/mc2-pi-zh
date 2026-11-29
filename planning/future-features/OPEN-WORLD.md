@@ -302,6 +302,86 @@ Two ways to play eras, and they combine:
 Writing has to be our own: stories and characters written for this mode, with no
 text from novels, sourcebooks or wikis.
 
+## Home base: the jumpship, and the dropship that lands
+
+Decided 2026-11-29 (see "Decisions"). The company lives on a jumpship between
+missions, and a dropship carries the lance down to each world and back. Catalyst
+Game Labs' latest BattleTech game uses the jumpship as its home base; the
+metaphor is all that is copied. Our ship, names, writing and art are our own.
+
+**The jumpship is the hub.** The star map, the contract board and the logistics
+screens (mech bay, lab, pilots, purchasing) become decks of one ship, not separate
+menus: level A in "Shops on the map", a painted screen with hot spots. It needs no
+engine work, and jumping between worlds (already in the slice) is the jumpship's
+one verb.
+
+**Base building is upgrading the ship.** Modules bought with C-Bills, each mostly a
+number in the pure rules of `code/merccontract.cpp`, so unit-testable:
+
+| Module | Effect |
+|---|---|
+| Repair bay | Cheaper repair bills; later, faster repairs once damage carries over |
+| Hangar | More mechs kept in reserve |
+| Barracks | More pilots, better ones in the hiring pool |
+| Med bay | Injured pilots recover sooner |
+| Drive refit | Cheaper jumps |
+| Dropship cradle | A bigger dropship (below) |
+
+Each module has an upkeep per jump, so the economy has a reason to keep taking
+contracts. Building inside a mission stays out: buildings and their pathing are
+baked into each map's `.pak`, and nothing places one at runtime. Deployable
+defences are the in-mission version, through support units that already exist
+(the guard tower is an immobile unit, not a building).
+
+**The dropship is the link to each mission.**
+
+- **Capacity is the lance limit.** Missions already have a drop weight
+  (`dropWeight`); the dropship sets it, along with the number of mech slots.
+  Upgrading the dropship is how the company fields heavier lances.
+- **Deploy** is the mission start, at the player's start point.
+- **Pickup** is a new way to end a mission: reach the landing zone and hold it.
+  That gives contracts a second shape (raid, then extract), and lets a retreat
+  count as a partial result instead of a loss. It needs a named outcome for
+  "extracted", which phase 4 needs anyway.
+
+In VR the jumpship's bridge is the natural place for the holotable star map
+(`planning/future-features/VR-TABLETOP.md`).
+
+## Option: exploring a world, RPG style
+
+Raised 2026-11-29, not decided. Instead of (or as well as) a contract board, the
+dropship lands on a world and the lance explores it: sites to find, people to
+meet, optional fights, and a reason to come back.
+
+What works on stock 120-vertex maps today, with no engine risk:
+
+- **An exploration contract.** One zone holds several optional sites (a cache, a
+  downed dropship, a pirate camp, a sensor tower), each a trigger area or a
+  building objective in the generated FIT. Capturing a sensor tower reveals the
+  others on the map, the "see it, go there" idea from "From modern games".
+- **Patrols and ambushes** from dormant units woken by trigger areas, tougher
+  further from the landing zone.
+- **Returning to the dropship** ends the visit with what was found: pickup
+  above. A world remembers its found sites in the save.
+- **People and choices between visits**, as text on the board (a contact offers a
+  job, a rumour points at a site), the way contract text already carries the
+  rival's news. No dialogue screen is needed for that.
+
+What it would need beyond that:
+
+- **A world bigger than one map** means phase 6 (240-vertex zones, a map
+  builder), the high-risk part of this study.
+- **Talking to people in a mission** needs the in-mission pause dialog from
+  "Shops on the map", and a real dialogue system is new UI on top of that.
+- **Content.** Exploration lives on hand-placed sites and writing far more than
+  contracts do; it leans on the authoring work in
+  `planning/future-features/MISSION-AUTHORING.md`.
+
+It sits well with the jumpship: the jumpship is the hub, a world is a place the
+dropship visits, and a visit is either a contract or an exploration. Sensible
+order: exploration contracts on stock maps after phase 2, and a whole explorable
+world only if phase 6 happens.
+
 ## Approach: phases
 
 Each phase can ship and be judged alone. Sizes: S is a few PRs, M is a feature of
@@ -312,7 +392,7 @@ weeks, L is a large one. They are rough and depend on the spikes.
 | 0 | Spikes | Numbers and yes/no answers below | None | S |
 | 1 | **Star map and contracts** | First playable: jump between worlds, take generated jobs on stock maps | Low | M |
 | 2 | **Consequences** | Lasting damage, repair bills, wages, faction standing, the Nemesis-style rival | Low | M |
-| 3 | Town and shops | Town screens, shop stock per world, hiring, licences, arena ladder | Low | M |
+| 3 | Jumpship and shops | Jumpship hub screen and modules, dropship capacity, pickup, shop stock per world, hiring, arena ladder | Low | M |
 | 4 | Authored story | Hand-written arcs on world graphs; branching on named outcomes | Medium | M |
 | 5 | Eras | Era data, tech table, start selection | Low | M, plus writing |
 | 6 | Big zones | 240 vertex support, map builder, stitched maps, zone travel | **High** | L |
@@ -437,6 +517,9 @@ contracts on the same maps get repetitive.
   a lost mech can be bought back. Harsh rules can become a difficulty option later.
 - **Progress: gated by licences** (2026-11-04). Three worlds in the first slice, with
   a champion fight unlocking the next.
+- **Home base: a jumpship, with a dropship to deploy and pick up** (2026-11-29).
+  Base building is upgrading the ship's modules between missions, not building
+  inside missions. See "Home base: the jumpship, and the dropship that lands".
 
 ## Open questions
 
