@@ -2510,6 +2510,12 @@ bool				LogisticsData::startNewCampaign( const char* fileName )
 	int count = 32;
 	const char* missionNames[32];
 	missionInfo->getAvailableMissions( missionNames, count );
+	// a mercenary file can pass the check above and still build an empty board
+	if ( count < 1 )
+	{
+		PAUSE(("Campaign %s offers no mission to start", (const char*)path));
+		return false;
+	}
 
 	setCurrentMission( missionNames[0] );
 

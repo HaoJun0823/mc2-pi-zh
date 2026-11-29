@@ -1,9 +1,9 @@
 // tests/unit/test_campaignstart.cpp
 //
 // New Campaign starts a campaign at its first group's first mission. A file
-// with no mission listed there (the planned mercenary mode's merc.fit has
-// MissionCount 0) made LogisticsData::startNewCampaign read an unset mission
-// name and crash.
+// with no mission listed there made LogisticsData::startNewCampaign read an
+// unset mission name and crash. The mercenary mode's merc.fit is the exception:
+// MissionCount 0, with the group filled from its [Merc] worlds.
 
 #include "doctest.h"
 
@@ -63,6 +63,17 @@ TEST_CASE("a later mission of the first group is enough")
 	CHECK(canStart("FITini\r\n[Campaign]\r\nl GroupCount = 1\r\n"
 		"[Group0]\r\nl MissionCount = 2\r\n"
 		"[Group0Mission1]\r\nst FileName = \"mc2_02\"\r\n"));
+}
+
+TEST_CASE("a mercenary campaign with a world can start with an empty first group")
+{
+	// its first group is filled from the contract board (code/mercmode.cpp)
+	CHECK(canStart("FITini\r\n[Campaign]\r\nl GroupCount = 1\r\n"
+		"[Group0]\r\nl MissionCount = 0\r\n[Merc]\r\nl NumWorlds = 3\r\n"));
+	CHECK_FALSE(canStart("FITini\r\n[Campaign]\r\nl GroupCount = 1\r\n"
+		"[Group0]\r\nl MissionCount = 0\r\n[Merc]\r\nl NumWorlds = 0\r\n"));
+	CHECK_FALSE(canStart("FITini\r\n[Campaign]\r\nl GroupCount = 1\r\n"
+		"[Group0]\r\nl MissionCount = 0\r\n[Merc]\r\n"));
 }
 
 TEST_CASE("no group, or no campaign block, cannot")

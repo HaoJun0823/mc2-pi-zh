@@ -17,6 +17,12 @@ bool hasFirstMission(FitIniFile& campaign)
 	if (campaign.seekBlock("Group0") != NO_ERR || campaign.readIdLong("MissionCount", missions) != NO_ERR)
 		return false;
 
+	// the mercenary mode fills its one group from the contract board
+	// (LogisticsMissionInfo::mercRebuildBoard), so it needs a world, not a mission
+	long worlds = 0;
+	if (campaign.seekBlock("Merc") == NO_ERR)
+		return campaign.readIdLong("NumWorlds", worlds) == NO_ERR && worlds > 0;
+
 	char block[48];
 	char fileName[256];
 	for (long j = 0; j < missions; j++) {
