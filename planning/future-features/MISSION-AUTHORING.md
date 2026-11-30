@@ -221,7 +221,9 @@ it ran end to end, and say where.
       briefing hooks (testbed)
 - [ ] Arc on the beat sheet, cast with recurring characters and a rival
 - [ ] Mission graph with a branching group (`NumberToComplete < MissionCount`)
-- [ ] Economy curve: CBills, purchase lists over time, salvage
+- [ ] Economy curve: CBills, purchase lists over time, salvage. First data
+      point: the testbed's starting cash sized from the lance it is
+      balanced for (testbed finding 19); the builder could compute it
 - [ ] Difficulty budget per mission (enemy BV against expected player BV)
 - [ ] Operation screen of its own (finding 12: the stock one brings its
       marker position)
@@ -258,13 +260,21 @@ it ran end to end, and say where.
 - [x] Intro and first radio call seen on screen (Linux desktop GL)
 - [x] Voice casting: one Kokoro voice per character (`media/cast.txt`,
       `media/voice.py`: local, CPU, Apache-2.0), any line replaceable by a
-      recording; levels even across lines. Not yet judged by ear
+      recording; levels even across lines. Judged by ear on the Quest 3 by
+      the user: "voices are great now" (2026-11-30)
 - [x] Radio calls show the pilot's own stock video clip (static, then the
       pilot talking, looped), not a still portrait
 - [x] A shot list with an image prompt per shot (`media/shots.txt`); a
       shot's `art/<shot>.png` replaces its stand-in (checked with a test image)
-- [ ] Real art: the prompted stills made (by the user, in an image
-      service; no GPU here), with consistent characters across shots
+- [x] Real art: the testbed intro's three stills made from their prompts
+      in Gemini (one chat, so the style holds), driven through the browser
+      (2026-11-30); the intro uses them
+- [x] Consistent characters and mechs: a look per subject (`media/looks.txt`)
+      and a reference sheet per subject (`media/art/ref/`: Flash, Chopper,
+      Hacksaw, Werewolf, Bushwacker); intro3 remade in a new chat with the
+      mech sheets attached holds both designs. Asking the old chat to "use
+      the sheets above" mixed them up (2026-11-30)
+- [ ] Pilots in a shot from their sheets; art for briefings and portraits
 - [ ] Image list and prompts written by mission design (stage 4); the
       testbed's are by hand
 - [ ] Briefing pane seen on screen; sound checked by ear on PC and Quest

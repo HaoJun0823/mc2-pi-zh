@@ -1,19 +1,26 @@
 # The stills for the testbed's cutscenes, one per voice line, with an image
 # prompt for each. Make the image in any generator, save it as
-# art/<shot>.png (16:9, 1920x1080 or larger) and rerun build_media.sh; a
-# shot with no art/<shot>.png uses the stand-in from stock art.
+# art/<shot>.png (16:9; 1376x768 is plenty for the 960x540 intro) and rerun
+# build_media.sh; a shot with no art/<shot>.png uses the stand-in from stock
+# art. art/intro1-3.png were made in Google Gemini (2026-11-30).
 #
 # Shared style, prepend to every prompt:
 #   Anime key visual, 1990s mecha OVA style, cel shading, muted military
 #   palette, cinematic wide shot, film grain, no text, no logos.
 #
-# Mech designs: keep them generic (bipedal walking tanks, boxy armour,
-# missile racks), not copies of a published design.
+# Consistent characters and mechs: looks.txt describes each one, and
+# art/ref/<subject>.png is its reference sheet (made once from that
+# description, in the same chat as the first shots so the style matches).
+# A shot that shows a subject is made in a NEW chat with its sheets
+# attached as files, plus one finished shot (intro1) for the style; the
+# prompt names which sheet is which ("the first attached image is mech A").
+# Asking in the old chat to "use the sheets above" mixed the designs up.
 #
-# shot   | what it is for                  | prompt
-intro1   | the convoy raids (narrator)     | A burning supply convoy of armoured trucks on a coastal road at dusk, smoke columns over a grey sea, distant silhouettes of raiders on the cliffs.
-intro2   | the island depot (narrator)     | Aerial view at night of a small rocky island with an abandoned airfield, a cracked runway and one large hangar lit by work lights, dark sea all round.
-intro3   | the lance goes in (narrator)    | Three bipedal combat mechs, one light and two medium, wading ashore through surf at night under a cloudy moon, searchlights in the distance, low angle.
+# shot   | what it is for                  | sheets attached          | prompt
+intro1   | the convoy raids (narrator)     | -                        | A burning supply convoy of armoured trucks on a coastal road at dusk, smoke columns over a grey sea, distant silhouettes of raiders on the cliffs.
+intro2   | the island depot (narrator)     | -                        | Aerial view at night of a small rocky island with an abandoned airfield, a cracked runway and one large hangar lit by work lights, dark sea all round.
+intro3   | the lance goes in (narrator)    | werewolf, bushwacker, intro1 (style) | Three mechs wading ashore through surf at night under a cloudy moon, searchlights sweeping from a distant headland, low angle. In front: mech A (first sheet) with the number 1. Behind it on either side: two mech B (second sheet), numbered 2 and 3. No text other than the painted numbers.
 # The briefing (brief1 to brief3) and radio calls stay diagrammatic: the
 # briefing is the terrain map with markers, the radio calls the pilot's own
-# stock video. An art/brief<N>.png would still replace a briefing shot.
+# stock video. An art/brief<N>.png would still replace a briefing shot. The
+# pilot sheets (flash, chopper, hacksaw) are for shots and portraits to come.

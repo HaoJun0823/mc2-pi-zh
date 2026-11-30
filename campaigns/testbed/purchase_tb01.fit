@@ -21,7 +21,8 @@ l Component12 = 120
 [Mechs]
 
 st Mech0 = "werewolf"
-st Mech1 = "bushwacker"
+st Mech1 = "hunchback"
+st Mech2 = "bushwacker"
 
 [Pilots]
 

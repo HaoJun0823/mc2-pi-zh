@@ -1,0 +1,14 @@
+# How each recurring character and mech looks, so every image of them
+# matches: the description goes into every prompt that shows them, and the
+# reference sheet (art/ref/<subject>.png, made once from this description)
+# is attached to that prompt. Pilots follow their stock portraits
+# (art/mcl_pr_<pilot>.tga) in words only; the stock photos are never
+# uploaded. Mechs follow the stock mech-lab schematics
+# (art/mcl_mc_<mech>_a/b.tga).
+#
+# subject    | sheet               | look
+Flash      | art/ref/flash.png   | Young Black woman, mid twenties, long straight dark hair worn loose past the shoulders, calm level stare; dark navy double-breasted coat with a high collar over a white shirt; lance second-in-command, quiet and precise.
+Chopper    | art/ref/chopper.png | Heavyset white man, about forty, full brown beard, red bandana tied over his head; green-grey camouflage shirt with a dark strap across the chest; cheerful, loud.
+Hacksaw    | art/ref/hacksaw.png | Lean white man, late twenties, very short fair buzz cut, hard face; grey utility vest over a dark T-shirt; few words.
+Werewolf   | art/ref/werewolf.png | Light bipedal mech, about 10 m tall, compact upright humanoid build: a narrow boxy torso with a small slit cockpit, a six-tube missile box on the right shoulder, a single gun on the left forearm, a thin antenna mast on the left shoulder. The lance's paint: olive drab, sand-yellow unit stripe on each shoulder, white number "1".
+Bushwacker | art/ref/bushwacker.png | Medium bipedal mech, about 12 m tall, hunched forward: a wide wedge-shaped torso with a recessed angular cockpit in its centre, a round rotary-cannon pod above the right shoulder, a hexagonal missile pod on the right flank, a short gun arm on the left, heavy digitigrade legs. The lance's paint: olive drab, sand-yellow unit stripe on each shoulder, white numbers "2" and "3".

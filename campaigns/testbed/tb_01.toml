@@ -131,5 +131,5 @@ marker = false
 reward = 3000
 
 [purchase]
-mechs = ["werewolf", "bushwacker"]
+mechs = ["werewolf", "hunchback", "bushwacker"]
 pilots = ["PMWFlash", "PMWHacksaw", "PMWChopper"]
