@@ -1089,7 +1089,10 @@ objective_status_type CMoveAllSurvivingMechsToArea::Status()
 			assert(pMover);
 
 			//Seems like any allied or unlinked up unit would keep this from being true?
-			if (pMover->getCommanderId() != Commander::home->getId())
+			// It did: any unit not under the home commander blocked the extraction,
+			// so an allied escort guarding near the zone (Omnitech lasko11) made
+			// it impossible. Only enemies block it, as the comment above says.
+			if (Team::home->isEnemy(pMover->getTeam()))
 			{
 				if (!MoverIsDeadOrDisabledOrFled(pMover)) 
 				{
