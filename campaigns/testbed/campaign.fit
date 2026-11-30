@@ -3,7 +3,7 @@ FITini
 [Campaign]
 
 l GroupCount = 1
-l CBills = 50000
+l CBills = 150000
 st CampaignName = "Testbed"
 st FinalVideo = ""
 

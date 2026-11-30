@@ -190,3 +190,14 @@ What it found:
     Campaign dialog (the disk scan and the built-in default both add it).
     Installed under another name (`testbed.fit`, as on the Quest) it is listed
     once, next to the stock campaign.
+19. **A first mission with purchasing starts the player with nothing**: the
+    stock first mission turns logistics off and hands over the lance placed
+    in the mission; with `PlayPurchasing` on, the lance has to be bought.
+    The testbed's 50,000 C-Bills bought one Werewolf and made the mission
+    too hard (the user, on the Quest, 2026-11-30). A mech's price is its
+    `ChassisC-Bills` (row 11 of `objects/<mech>.csv`) plus its components'
+    C-Bills: Werewolf 30 t 29,450, Flea 30 t 19,400, Hunchback 50 t 35,750,
+    Bushwacker 55 t 54,550. Now 150,000 C-Bills (the intended Werewolf and
+    two Bushwackers, 140 t, cost 138,550) and the Hunchback on sale as a
+    cheaper medium; the 190 t drop weight takes any three of them. Size
+    starting cash from the prices of the lance the mission is balanced for.

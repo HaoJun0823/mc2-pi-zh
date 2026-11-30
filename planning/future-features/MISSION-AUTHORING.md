@@ -221,7 +221,9 @@ it ran end to end, and say where.
       briefing hooks (testbed)
 - [ ] Arc on the beat sheet, cast with recurring characters and a rival
 - [ ] Mission graph with a branching group (`NumberToComplete < MissionCount`)
-- [ ] Economy curve: CBills, purchase lists over time, salvage
+- [ ] Economy curve: CBills, purchase lists over time, salvage. First data
+      point: the testbed's starting cash sized from the lance it is
+      balanced for (testbed finding 19); the builder could compute it
 - [ ] Difficulty budget per mission (enemy BV against expected player BV)
 - [ ] Operation screen of its own (finding 12: the stock one brings its
       marker position)
