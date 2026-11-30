@@ -32,7 +32,13 @@ Out (for now):
 
 - New terrain. Needs an editor; see "Gaps" item 1 and open questions.
 - New unit types, models or textures.
-- Voice acting and movies. Text messages and `"STANDIN"` stand in.
+- Recorded voice acting and filmed or rendered movies. Narration and stills
+  built by script are in: the media spike (2026-11-29,
+  `campaigns/testbed/media/`, findings 14 to 18 in its README) makes an
+  intro, a briefing and radio calls from spoken lines and still images with
+  ffmpeg, played through the stock hooks (`PreVideo`, `Video`, `PlayBIK`)
+  with no engine change. The media skill writes the lines and picks the
+  images; a person chooses the voice and image providers.
 - Multiplayer missions.
 
 ## Affected areas
@@ -172,6 +178,129 @@ Checklist a design must answer:
   weight, brain mix; easier first missions.
 - **Voice**: briefings in character; radio lines at objective flags.
 
+## The pipeline
+
+Campaign generation runs as stages. Each stage writes files the next one
+reads (in `campaigns/<name>/`), so a person can review, edit or redo any
+stage without redoing the rest, and a later stage's findings can send work
+back to an earlier one (playtest to mission design is the usual loop).
+
+| # | Stage | Input | Output | Done by |
+|---|---|---|---|---|
+| 1 | Sources | The user's BattleTech collection, Sarna | An indexed library the later stages cite | `mc2-lore` |
+| 2 | Setting bible | A conflict or era | `bible.md`: dates, factions, places, people, units mapped to available variants, BV | `mc2-lore` |
+| 3 | Campaign design | Bible, scope | `design.md`: arc on the beat sheet, mission graph, cast, economy curve, difficulty budget; `campaign.fit` | `mc2-campaign-design` |
+| 4 | Mission design | A graph slot | `missions/<m>.md`: map, objectives and flags, forces, triggers, beats, spoken lines, image list | `mc2-mission-design` |
+| 5 | Mission build | Mission spec | `<m>.mission.fit`, `<m>.abl`, brains, purchase file, autoplay brain | `mc2-mission-build` |
+| 6 | Media | Spoken lines, image list, cast | voices, stills and portraits, then movies and radio WAVs | media step (`build_media.sh`) |
+| 7 | Static checks | Built files | Validator report | `validate_campaign.py` |
+| 8 | Run checks | Installed campaign | Smoke, in-game screenshots, autoplay win, UI walk | `mc2-mission-validate` |
+| 9 | Playtest | The campaign, on PC and Quest | Notes: fun, difficulty, bugs; back to 3 or 4 | a person |
+| 10 | Package | A finished campaign | Installed in a game folder or on the Quest; later, a release | `install.sh`, adb, `release.yml` |
+
+### Status
+
+What each stage has been tested on so far, and what is still to do. The
+evidence is the testbed (`campaigns/testbed/`: tb_01 and a one-group
+campaign, PR #178, #187), the media spike (PR #195), and the validator, map
+catalogue and mission builder (PR #198, #199, #200). Tick an item only when
+it ran end to end, and say where.
+
+**1. Sources**
+- [ ] Where the user's collection lives, and in what formats
+- [ ] Index it (and Sarna lookups) so later stages cite page and source
+- [ ] Copyright rule applied: facts and structure only, paraphrased, cited
+
+**2. Setting bible**
+- [ ] Bible format (`bible.md`) written and tried on one real conflict
+- [ ] Canon units mapped to the available profiles and variants, gaps listed
+- [ ] Battle Value for each variant, from the Master Unit List or Sarna
+
+**3. Campaign design**
+- [x] `campaign.fit` by hand: one group, literal `CampaignName`, intro and
+      briefing hooks (testbed)
+- [ ] Arc on the beat sheet, cast with recurring characters and a rival
+- [ ] Mission graph with a branching group (`NumberToComplete < MissionCount`)
+- [ ] Economy curve: CBills, purchase lists over time, salvage
+- [ ] Difficulty budget per mission (enemy BV against expected player BV)
+- [ ] Operation screen of its own (finding 12: the stock one brings its
+      marker position)
+- [ ] Installed under its own name, not `campaign.fit` (finding 18)
+
+**4. Mission design**
+- [x] One mission designed by hand on a reused stock map (tb_01)
+- [x] Spec format: a TOML mission spec (`campaigns/testbed/tb_01.toml`,
+      `tb_02.toml`) that `scripts/build_mission.py` builds (#200)
+- [ ] A design-level `missions/<m>.md` (beats, spoken lines, shot list)
+      that the TOML spec and the media files come from
+- [x] Map catalogue: every stock map's size, buildings with exact
+      positions and part ids, known-passable start points (`campaigns/maps.md`,
+      #199); 42 of 46 maps, no passable regions beyond the starts yet
+- [ ] A reused map's own turrets counted, removed or neutralised (tb_02)
+- [ ] Objective patterns beyond tb_01's (escort, defend, timed, withdrawal,
+      failure conditions)
+
+**5. Mission build**
+- [x] Mission file from the map's blocks plus authored blocks, `[ColorMap]`
+      pointed at the map's textures (`install.sh`)
+- [x] Objectives chained by flags, literal text, a trigger-released wave
+      (`tb_01_wave.abl`), a guard brain
+- [x] Purchase file that actually offers its mechs (finding 6)
+- [x] Generated from a spec rather than written by hand (tb_01, tb_02, #200)
+- [x] Autoplay brain generated from the objective list; tb_01 wins under
+      it (#200)
+- [ ] `campaign.fit` for several missions generated too
+
+**6. Media**
+- [x] Narrated intro (`PreVideo`), briefing (`Video`) and radio calls
+      (`PlayBIK`) built by script, no engine change; the user found
+      narration far more compelling than text (2026-11-30)
+- [x] Intro and first radio call seen on screen (Linux desktop GL)
+- [x] Voice casting: one Kokoro voice per character (`media/cast.txt`,
+      `media/voice.py`: local, CPU, Apache-2.0), any line replaceable by a
+      recording; levels even across lines. Not yet judged by ear
+- [x] Radio calls show the pilot's own stock video clip (static, then the
+      pilot talking, looped), not a still portrait
+- [x] A shot list with an image prompt per shot (`media/shots.txt`); a
+      shot's `art/<shot>.png` replaces its stand-in (checked with a test image)
+- [ ] Real art: the prompted stills made (by the user, in an image
+      service; no GPU here), with consistent characters across shots
+- [ ] Image list and prompts written by mission design (stage 4); the
+      testbed's are by hand
+- [ ] Briefing pane seen on screen; sound checked by ear on PC and Quest
+- [ ] Pacing: the win call fits before the mission ends (finding 17)
+
+**7. Static checks**
+- [x] `scripts/validate_campaign.py`, test-first against every stock
+      mission: 46 missions, no errors (#198); the builder runs it on
+      everything it builds
+- [x] Counts, references, exact positions, flags, no comments, map textures,
+      movies and sounds
+- [ ] Purchase components, unit profiles and variants, text lengths
+
+**8. Run checks**
+- [x] Smoke: loads and runs without `STOP` (`smoke.sh`)
+- [x] Autoplay: wins headless with every objective logged in order
+      (`--autoplay`, `[OBJECTIVE]`, `[MISSION] ended: won`, also under
+      `--deterministic`)
+- [x] UI walk: New Campaign through purchase to launch
+- [x] In-game screenshot (`-bench`, `MC2_SHOT_FRAME`), looked at by the agent
+- [ ] All of it from one command per campaign, every mission
+- [ ] In CI, on a campaign kept as a fixture
+
+**9. Playtest**
+- [x] Played on a Quest 3: the mission works (found the pink terrain)
+- [x] Narrated media watched and judged by the user
+- [ ] Played by hand on the PC (`HARDWARE-TESTS.md`)
+- [ ] A difficulty pass: too easy, too hard, too short; tuned and replayed
+- [ ] A multi-mission campaign played start to finish
+
+**10. Package**
+- [x] Installed into a WSL game folder (`install.sh`) and pushed to the
+      Quest's stock app by adb
+- [ ] A campaign in its own folder or package that a player can install
+- [ ] Catalyst's fan-content policy checked before anything is published
+
 ## Approach: five skills and a validator
 
 | Skill | Input | Output (in `campaigns/<name>/`) |
@@ -226,6 +355,9 @@ context in one pass).
 
 ## Order of work
 
+What is tested and what is left is tracked per stage under "The pipeline"
+above; this is the order the stages get built in.
+
 1. **Hand-built test mission.** Done 2026-11-20 (`campaigns/testbed/`, branch
    `mission-testbed`): tb_01 on mc2_01's map, three primaries chained by
    flags, a relief lance released by a trigger, a secondary, literal text, a
@@ -273,6 +405,10 @@ context in one pass).
 5. `mc2-lore` + `mc2-campaign-design`, proved by a three-mission campaign from
    one canon conflict.
 
+Media (stage 6) was proved early, out of this order, by the media spike
+(2026-11-29, PR #195): it decides how much of a campaign is spoken, which the
+design skills need to know.
+
 ## Verification
 
 - Validator: unit tests; every stock mission and campaign validates clean.
@@ -291,4 +427,6 @@ context in one pass).
 - Which sourcebooks you own as PDFs, for the skills to read locally.
 - Distribution: BattleTech names are Topps/Catalyst trademarks; check
   Catalyst's fan-content policy before a campaign is published.
-- Voice: text only, or generated voice lines (cost, quality, licensing)?
+- Images: which generator the user makes the prompted stills in, under what
+  licence, and how characters stay consistent across stills. (Voices are
+  settled: Kokoro, local and Apache-2.0, or recordings.)

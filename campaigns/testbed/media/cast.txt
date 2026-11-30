@@ -1,0 +1,7 @@
+# speaker | Kokoro voice | speed
+# One voice per character, so a voice always means the same person.
+# Voices: af_* / am_* US female / male, bf_* / bm_* UK (voice.py).
+Narrator | bm_george | 0.92
+Command  | bf_emma   | 1.0
+Flash    | af_bella  | 1.05
+Chopper  | am_fenrir | 1.08

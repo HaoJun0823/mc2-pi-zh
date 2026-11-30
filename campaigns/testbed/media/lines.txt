@@ -1,0 +1,13 @@
+# id | speaker | text
+# Speakers are cast in cast.txt; voice.py speaks each line into
+# voice/<id>.wav. Replace that file with a better recording and rerun
+# build_media.sh.
+intro1 | Narrator | For six weeks, raiders have hit the supply convoys along the southern coast.
+intro2 | Narrator | Their depot sits on an abandoned airfield, on an island nobody bothers to patrol.
+intro3 | Narrator | Tonight, one lance goes in to burn it.
+brief1 | Command | Commander, the airfield is due north of your drop point.
+brief2 | Command | Two hover tanks guard the field. The hangar north of the runway is the only depot the bandits have on this island. Level it.
+brief3 | Command | Intelligence thinks a relief force is waiting somewhere to the north. Watch your backs.
+radio1 | Flash | Flash here. Airfield in sight, no welcome party yet. The hangar is north of the runway.
+radio2 | Chopper | Hangar's burning! Wait. Picking up three Mech signatures to the north, closing fast.
+radio3 | Flash | That's the last of them. Depot's gone and the lance is intact. Taking us home.

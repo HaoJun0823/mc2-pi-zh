@@ -36,8 +36,13 @@ Secondary: destroy the two hover tanks guarding the field
 | `warriors/tb_01_wave.abl` | Relief lance brain: wait for objective 2 (index 1), then patrol to the airfield and hold it |
 | `warriors/tb_autoplay.abl` | Test only (`--autoplay`): the player's units play the objectives themselves |
 | `purchase_tb01.fit` | What logistics sells before the mission |
-| `campaign.fit` | A one-group campaign holding tb_01 |
-| `install.sh` | Assembles and copies it all into a game directory |
+| `campaign.fit` | A one-group campaign holding tb_01, with an intro (`PreVideo`) and a briefing (`Video`) |
+| `install.sh` | Assembles and copies it all into a game directory (`--media` also builds the media) |
+| `media/lines.txt` | The spoken lines: id, speaker, text |
+| `media/cast.txt` | One Kokoro voice (and speed) per speaker |
+| `media/voice.py` | Speaks the lines with Kokoro into `media/voice/<id>.wav` |
+| `media/shots.txt` | The stills, with an image prompt for each; `media/art/<shot>.png` replaces a stand-in |
+| `media/build_media.sh` | Turns the voice lines, art and stock stand-ins into the movies and radio WAVs |
 
 ## Install and run
 
@@ -130,3 +135,58 @@ relief lance 101.0 s, won.
     the PC screenshots had only been of front-end screens. The validator must
     check that the color map's textures exist, and a review of a new mission
     needs an in-game screenshot (`-bench` with `MC2_SHOT_FRAME`).
+
+## Media (the spike)
+
+Voice and stills, no engine changes: does narration plus still images, built
+by script, carry a briefing and radio chatter? The voices are Kokoro, one per
+character (`media/cast.txt`); the intro's images are stand-ins from stock art
+until the prompted stills in `media/shots.txt` are made; any voice line or
+still can be replaced by a file.
+
+| Movie | Plays | Hook | Built from |
+|---|---|---|---|
+| `tb_intro.mpg` (960x540, 16 s) | full screen at New Campaign | group `PreVideo` | `art/intro1-3.png`, else planet, map pan, the lance's mech-lab schematics; Narrator (`bm_george`) |
+| `tb_brief.mpg` (512x512, 16 s) | mission selection's video pane | group `Video` | the map with a grid and labelled markers, panning drop point, airfield, north; Command (`bf_emma`) |
+| `tb_radioN.mpg` (256x144, 5-6 s) | the in-mission comms window | objective `PlayBIK` action | the pilot's card with the pilot's own stock video clip; radio-filtered voice (Flash `af_bella`, Chopper `am_fenrir`) |
+
+To redo a line: change `media/lines.txt` or `media/cast.txt` and run
+`media/voice.py` (setup in its header; `--only radio2` for one line), or drop
+a recording in as `media/voice/<id>.wav`. To add art: make the image from its
+prompt in `media/shots.txt`, save it as `media/art/<shot>.png`. Then
+`install.sh --media`.
+
+Seen working on Linux desktop GL (Xvfb captures and in-game screenshots):
+with the first version (Windows voices, 640x360 intro), the intro played
+full screen with its captions; with this version (Kokoro, pilot video), the
+first radio call plays in the comms window as the airfield objective
+completes, and the 960x540 intro was checked only as frames from the file.
+The briefing in mission selection was not caught on screen (the UI walk
+moves on too fast); the code path is the stock one
+(`MissionSelectionScreen::begin`). Sound not heard: the headless runs have
+no audio device. The first version was pushed to a Quest 3, not yet watched
+there; this version is not on the Quest. Checks for a person:
+`planning/HARDWARE-TESTS.md`.
+
+What it found:
+
+14. **Movies are MPEG-1 at `data/movies/<name>.mpg`**, read straight from
+    disk by pl_mpeg (`code/mc2movie.cpp`), whatever extension the data names
+    (`.bik` in stock files). Stock recipe: `mpeg1video` + `mp2`
+    (`mc2srcdata/build_scripts/movie.mk`). The engine scales any size, so new
+    movies can be sharper than stock's 320x180 intros and 128x72 comms clips.
+15. **Three hooks cover cutscene, briefing and radio**: group `PreVideo`
+    (full screen), group `Video` (mission selection), objective `PlayBIK`
+    (comms window, one at a time). The last two take their sound from
+    `data/sound/<name>.wav` when it exists (22,050 Hz mono, as stock), else
+    from the movie. `PlayWAV` plays a sound alone.
+16. **ffmpeg 8's `drawtext` draws each line break as a box glyph**, so
+    captions are drawn by ImageMagick and laid over; this install's
+    ImageMagick policy also refuses `label:@file`.
+17. **The win's radio call may be cut short**: the mission ends about 5 s
+    after its last objective. The call was 8 s with the Windows voices and
+    is about 5 s with Kokoro, so it may now just fit; not checked by ear.
+18. **A loose `data/campaign/campaign.fit` is listed twice** in the New
+    Campaign dialog (the disk scan and the built-in default both add it).
+    Installed under another name (`testbed.fit`, as on the Quest) it is listed
+    once, next to the stock campaign.

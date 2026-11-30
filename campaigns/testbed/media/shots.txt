@@ -1,0 +1,19 @@
+# The stills for the testbed's cutscenes, one per voice line, with an image
+# prompt for each. Make the image in any generator, save it as
+# art/<shot>.png (16:9, 1920x1080 or larger) and rerun build_media.sh; a
+# shot with no art/<shot>.png uses the stand-in from stock art.
+#
+# Shared style, prepend to every prompt:
+#   Anime key visual, 1990s mecha OVA style, cel shading, muted military
+#   palette, cinematic wide shot, film grain, no text, no logos.
+#
+# Mech designs: keep them generic (bipedal walking tanks, boxy armour,
+# missile racks), not copies of a published design.
+#
+# shot   | what it is for                  | prompt
+intro1   | the convoy raids (narrator)     | A burning supply convoy of armoured trucks on a coastal road at dusk, smoke columns over a grey sea, distant silhouettes of raiders on the cliffs.
+intro2   | the island depot (narrator)     | Aerial view at night of a small rocky island with an abandoned airfield, a cracked runway and one large hangar lit by work lights, dark sea all round.
+intro3   | the lance goes in (narrator)    | Three bipedal combat mechs, one light and two medium, wading ashore through surf at night under a cloudy moon, searchlights in the distance, low angle.
+# The briefing (brief1 to brief3) and radio calls stay diagrammatic: the
+# briefing is the terrain map with markers, the radio calls the pilot's own
+# stock video. An art/brief<N>.png would still replace a briefing shot.
