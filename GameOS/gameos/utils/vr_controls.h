@@ -53,6 +53,17 @@ struct ClickHold {
 };
 void holdForClick(ClickHold& hold, float pull, float& u, float& v, float dragDistance = 0.05f);
 
+// Whether the game's world pick (pickValid) can take the pointer. A press
+// needs the window's alpha read at the pick to say no interface covers it
+// (alpha at most interfaceAlpha), or the click would go to the panel. That
+// read comes a frame or two late and counts only where it was taken
+// (alphaReadHere), so a pick that moves every frame never has one: a press
+// already held on the world (a drag), or a pull whose click hold started
+// on a checked pick, follows the pick without it: else the pointer stuck
+// where the trigger was pulled and no box was drawn, or the press was
+// ignored as the hand's wobble moved the pick off the read.
+bool worldPickUsable(bool pickValid, bool alphaReadHere, float alpha, float interfaceAlpha, bool heldOnWorld);
+
 // World picking (in the game's world: z up, any units). Where a ray from
 // origin along the unit vector dir first meets the ground: height(context,
 // x, y) is the ground's height there. Marches in steps of 'step' up to

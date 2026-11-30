@@ -284,6 +284,13 @@ The interface only rests in a headset session, so no desktop run covers it.
 
 ## On the Quest (VR, `future-features/VR-TABLETOP.md`)
 
+- [ ] **Drag select follows the hand** (branch `formation-aim`). In a mission, sweep the
+      pointer across the ground and pull the trigger as it moves, then drag: the box
+      is drawn on the ground from where the pull started and the beam follows the
+      hand (before, the beam often stayed on the first point and no box came, or the
+      pull did nothing). A quick pull without moving still selects one unit, and a pull
+      started over the panel still goes to the panel.
+
 - [ ] **Called shots on the left stick** (branch `formation-aim`). In a mission with a
       mech selected: click the left stick in and hold it, push it up, down, left or
       right: the pointer's dot turns yellow, and pointing at an enemy mech shows "Aim at

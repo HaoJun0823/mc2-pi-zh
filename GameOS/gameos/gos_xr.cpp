@@ -1943,10 +1943,16 @@ void pollInput()
     // the world pick, where the window's alpha read there says no interface
     // covers it on the game's screen (the click would go to the panel). The
     // alpha comes a frame or two late: until it is read near this point, the
-    // pick is not clickable
+    // pick is not clickable. A press held on the world (a drag) follows the
+    // pick without it (vr_controls::worldPickUsable), and so does a pull
+    // whose click hold started there: the hold began on a checked point and
+    // the click goes to it, while the hand's wobble moves the live pick
     const bool alphaHere = std::fabs(g.worldX - g.worldAlphaX) < kAlphaNear
             && std::fabs(g.worldY - g.worldAlphaY) < kAlphaNear;
-    if(target == TARGET_WORLD && g.worldValid && alphaHere && g.worldAlpha <= kInterfaceAlpha) {
+    const bool heldOnWorld = target == TARGET_WORLD
+            && ((g.pointerHeld && g.pressTarget == TARGET_WORLD) || g.clickHold.holding);
+    if(target == TARGET_WORLD
+            && vr_controls::worldPickUsable(g.worldValid, alphaHere, g.worldAlpha, kInterfaceAlpha, heldOnWorld)) {
         u = g.worldX;
         v = g.worldY;
         valid = true;

@@ -789,6 +789,23 @@ TEST_CASE("stick scroll: a long frame gives a few steps, not a jump")
 	CHECK(vr_controls::scrollSteps(s, 1.0f, 10.0 + 1.0 / vr_controls::kScrollRate) == 1);
 }
 
+TEST_CASE("world pick: a new press waits for the alpha read, a held drag does not")
+{
+	using vr_controls::worldPickUsable;
+	const float panel = 0.1f;
+	// a new press: only where the read says no interface covers the pick
+	CHECK(worldPickUsable(true, true, 0.0f, panel, false));
+	CHECK_FALSE(worldPickUsable(true, true, 0.8f, panel, false));	// over the panel
+	CHECK_FALSE(worldPickUsable(true, false, 0.0f, panel, false));	// read not caught up
+	// held on the world: the pick moves every frame and the read lags, so
+	// the drag follows the pick (it stuck at the press point before)
+	CHECK(worldPickUsable(true, false, 0.0f, panel, true));
+	CHECK(worldPickUsable(true, true, 0.8f, panel, true));
+	// no pick (the sky, behind the head): never
+	CHECK_FALSE(worldPickUsable(false, true, 0.0f, panel, true));
+	CHECK_FALSE(worldPickUsable(false, true, 0.0f, panel, false));
+}
+
 TEST_CASE("stick aim: clicked in and pushed, the stick picks a called shot; up is the head")
 {
 	using namespace vr_controls;

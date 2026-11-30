@@ -144,6 +144,15 @@ void holdForClick(ClickHold& hold, float pull, float& u, float& v, float dragDis
     v = hold.v;
 }
 
+bool worldPickUsable(bool pickValid, bool alphaReadHere, float alpha, float interfaceAlpha, bool heldOnWorld)
+{
+    if(!pickValid)
+        return false;
+    if(heldOnWorld)
+        return true;
+    return alphaReadHere && alpha <= interfaceAlpha;
+}
+
 bool rayHitsGround(const float origin[3], const float dir[3], float (*height)(void* context, float x, float y),
                    void* context, float step, float maxDistance, float& distance)
 {
