@@ -104,6 +104,7 @@ description = "Destroy the hangar the bandits use as a depot."
 kind = "destroy_building"
 building = "Hangar"
 near = [3221, -277]             # the Hangar nearest this point (campaigns/maps.md)
+approach = [3136.0, -789.333]   # where to attack it from (the airfield; no map start is within 400 m)
 after = "airfield"
 reward = 7500
 message = "Chopper: Hangar's burning! Three Mech signatures to the north, closing fast."

@@ -61,7 +61,9 @@ cd ../mc2game-testbed && ./mc2 -mission tb_01
 ```
 
 Autoplay: install with `--autoplay` and run long enough to finish
-(`--frames 27000 --timeout 600`). The run passes on `[MISSION] ended: won`, and
+(`--frames 36000 --timeout 600`: the relief lance falls anywhere from 90 s to
+140 s in, and the win follows a few seconds later, so 27000 frames is too
+tight). The run passes on `[MISSION] ended: won`, and
 the `[OBJECTIVE]` lines show the chain with mission times. On 2026-11-20
 (Linux desktop GL, llvmpipe): airfield 19.5 s, hangar 28.9 s, guards 58.2 s,
 relief lance 101.0 s, won.

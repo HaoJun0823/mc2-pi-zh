@@ -71,7 +71,8 @@ FITend
 
 CATALOGUE = {'stock': {
     'name': 'stock', 'dumped': True,
-    'starts': [{'x': 100.0, 'y': 200.0}, {'x': 900.0, 'y': 950.0}, {'x': 950.0, 'y': 900.0}],
+    'starts': [{'x': 100.0, 'y': 200.0}, {'x': 900.0, 'y': 950.0}, {'x': 950.0, 'y': 900.0},
+               {'x': 520.0, 'y': 560.0}],    # the last near the Hangar: its approach point
     'objects': [
         {'kind': 'building', 'type': 559, 'team': 1, 'x': 500.5, 'y': 600.25, 'row': 40, 'col': 50,
          'id': 122301, 'name': 'Hangar'},
@@ -225,10 +226,12 @@ class Build(unittest.TestCase):
         files, _ = self.t.build(autoplay=True)
         auto = files['data/missions/warriors/t1_autoplay.abl']
         self.assertIn('coreMoveTo(approach1, 0)', auto)
-        self.assertIn('approach1[0] = 900.0', auto)   # the map start nearest the building
+        self.assertIn('approach1[0] = 520.0', auto)   # the map start nearest the building
         self.assertIn('coreAttack(122301, TACORDER_PARAM_PURSUE + TACORDER_PARAM_OBLITERATE)', auto)
         self.assertNotIn('getTerrainObjectPartID', auto)
         self.assertIn('checkObjectiveStatus(2) == 1', auto)
+        # the wave marches on the field: the autoplay waits for it there
+        self.assertIn('point2[0] = 300.0', auto)
         fit = vc.parse_fit(files['data/missions/t1.fit'], 't1')
         self.assertEqual(fit.get('Warrior1', 'Brain'), 't1_autoplay')
 
@@ -250,7 +253,7 @@ class Errors(unittest.TestCase):
         self.fails('unit = "Werewolf"', 'unit = "Atlas"', 'no stock mission uses')
 
     def test_start_out_of_range(self):
-        self.fails('at = 0', 'at = 9', 'starts 0 to 2')
+        self.fails('at = 0', 'at = 9', 'starts 0 to 3')
 
     def test_unknown_map(self):
         self.fails('map = "stock"', 'map = "nowhere"', 'not in the catalogue')
@@ -272,6 +275,50 @@ class Errors(unittest.TestCase):
 
     def test_no_stock_list_sells_the_mechs(self):
         self.fails('mechs = ["werewolf"]', 'mechs = ["atlas"]', 'no stock purchase file sells')
+
+    def test_ids_must_be_abl_identifiers(self):
+        # they become ABL module, fsm and file names
+        self.fails('id = "t1"', 'id = "t-1"', 'letters, digits and _')
+        self.fails('id = "hangar"', 'id = "the hangar"', 'letters, digits and _')
+        self.fails('group = "wave"', 'group = "wave 2"', 'letters, digits and _')
+
+    def test_numbers_must_be_numbers(self):
+        self.fails('kind = "reach"', 'kind = "reach"\nreward = "lots"', 'reward must be a number')
+        self.fails('at = 0', 'at = 0.5', 'at must be a start number or [x, y]')
+
+    def test_a_primary_objective_is_needed(self):
+        spec = SPEC
+        for oid in ('field', 'hangar', 'wave'):
+            spec = spec.replace('id = "%s"\n' % oid, 'id = "%s"\nsecondary = true\n' % oid)
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(spec)
+        self.assertIn('no primary objective', str(cm.exception))
+
+    def test_a_far_approach_must_be_given(self):
+        far = SPEC.replace('near = [450, 650]', 'near = [-2900, 50]')   # the other Hangar, no start near it
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(far)
+        self.assertIn('approach', str(cm.exception))
+        files, _ = self.t.build(far.replace('near = [-2900, 50]', 'near = [-2900, 50]\napproach = [-2800, 0]'),
+                                autoplay=True)
+        self.assertIn('approach1[0] = -2800.0', files['data/missions/warriors/t1_autoplay.abl'])
+
+
+class Defaults(unittest.TestCase):
+    def test_player_pilots_differ_by_default(self):
+        t = Tree(self)
+        spec = SPEC.replace('[[unit]]\nside = "enemy"',
+                            '[[unit]]\nside = "player"\nunit = "Werewolf"\nat = [120, 220]\n\n[[unit]]\nside = "enemy"', 1)
+        _, model = t.build(spec)
+        pilots = [p['pilot'] for p in model['parts'] if p['side'] == 'player']
+        self.assertEqual(len(pilots), len(set(pilots)), pilots)
+
+    def test_autoplay_plays_a_secondary_a_primary_waits_on(self):
+        t = Tree(self)
+        spec = SPEC.replace('id = "field"\n', 'id = "field"\nsecondary = true\n')
+        files, _ = t.build(spec, autoplay=True)
+        auto = files['data/missions/warriors/t1_autoplay.abl']
+        self.assertIn('patrolPath0[0, 0] = 300.0', auto)    # the field is played first
 
 
 if __name__ == '__main__':

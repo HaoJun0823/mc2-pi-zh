@@ -40,6 +40,7 @@ usage: scripts/build_mission.py --spec FILE --src-data DIR --catalogue maps.json
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -61,6 +62,15 @@ COLORS = {'player': (-16711936, -16760832, -16760832),
           ('enemy', 2): (-1944008, -2968202, -10342144)}
 MAP_BLOCKS = ('Cameras', 'Water', 'Terrain', 'Weather', 'TheSky', 'ColorMap')
 KINDS = ('reach', 'destroy_building', 'destroy_units')
+# ids become ABL module, fsm and file names
+IDENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+# stock pilots for player units that name none, so no two share one
+PLAYER_PILOTS = ('pmwflash', 'pmwhacksaw', 'pmwchopper', 'pmwdagger', 'pmwcreep', 'pmwhammer',
+                 'pmwjinx', 'pmwlongshot', 'pmwpsycho', 'pmwshadow', 'pmwcobra', 'pmwpalerider',
+                 'pmwtwitch', 'pmwworm', 'pmwmeat')
+# how far from a building its approach point may be before the spec must
+# name one: an attack order does not close in (MechWarrior::coreAttack)
+MAX_APPROACH = 400.0
 
 
 class SpecError(Exception):
@@ -124,6 +134,19 @@ def stock_components(data, mechs):
 
 
 #---------------------------------------------------------------- resolving
+def _ident(value, what):
+    if not isinstance(value, str) or not IDENT.match(value):
+        raise SpecError('%s %r: use letters, digits and _ only (it names ABL scripts)' % (what, value))
+    return value
+
+
+def _number(table, key, default, what):
+    value = table.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise SpecError('%s: %s must be a number' % (what, key))
+    return value
+
+
 def _point(value, what):
     if not (isinstance(value, list) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value)):
         raise SpecError('%s must be [x, y]' % what)
@@ -136,6 +159,9 @@ def resolve(spec, catalogue, units):
     for key in ('id', 'name', 'map'):
         if not m.get(key):
             raise SpecError('[mission] needs %s' % key)
+    _ident(m['id'], '[mission] id')
+    for key in ('drop_weight', 'resource_points'):
+        _number(m, key, 0, '[mission]')
     entry = catalogue.get(m['map'].lower())
     if not entry:
         raise SpecError('map %s is not in the catalogue' % m['map'])
@@ -152,6 +178,8 @@ def resolve(spec, catalogue, units):
         if not info:
             raise SpecError('%s: no stock mission uses that unit' % where)
         at = u.get('at')
+        if isinstance(at, float) or isinstance(at, bool) or at is None or isinstance(at, str):
+            raise SpecError('%s: at must be a start number or [x, y]' % where)
         if isinstance(at, int):
             if not 0 <= at < len(entry['starts']):
                 raise SpecError('%s: map %s has starts 0 to %d' % (where, m['map'], len(entry['starts']) - 1))
@@ -159,7 +187,7 @@ def resolve(spec, catalogue, units):
         else:
             x, y = _point(at, '%s: at' % where)
         if side == 'player':
-            brain, pilot = 'PBrain', u.get('pilot', 'pmwflash')
+            brain, pilot = 'PBrain', u.get('pilot')
         else:
             brain = u.get('brain', 'guard')
             if brain not in ('guard', 'wave'):
@@ -170,14 +198,23 @@ def resolve(spec, catalogue, units):
             pilot = SKILLS[skill]
         parts.append({'side': side, 'unit': info[0], 'object': info[1], 'control': info[2],
                       'x': x, 'y': y, 'pilot': pilot, 'brain': brain,
-                      'group': u.get('group', side), 'release': u.get('release'),
-                      'target': u.get('target'), 'rotation': float(u.get('rotation', 180 if side == 'player' else 0))})
+                      'group': _ident(u.get('group', side), '%s: group' % where),
+                      'release': u.get('release'), 'target': u.get('target'),
+                      'rotation': float(_number(u, 'rotation', 180 if side == 'player' else 0, where))})
     if not any(p['side'] == 'player' for p in parts):
         raise SpecError('no player units')
+    # player units that name no pilot get stock pilots nobody else flies
+    taken = {p['pilot'].lower() for p in parts if p['side'] == 'player' and p['pilot']}
+    spare = [n for n in PLAYER_PILOTS if n not in taken]
+    for p in parts:
+        if p['side'] == 'player' and not p['pilot']:
+            if not spare:
+                raise SpecError('more player units than stock pilots: name each unit\'s pilot')
+            p['pilot'] = spare.pop(0)
 
     objectives, ids = [], {}
     for i, o in enumerate(spec.get('objective') or []):
-        oid = o.get('id') or 'objective%d' % i
+        oid = _ident(o.get('id') or 'objective%d' % i, 'objective id')
         where = 'objective %s' % oid
         if oid in ids:
             raise SpecError('%s: id used twice' % where)
@@ -187,11 +224,11 @@ def resolve(spec, catalogue, units):
         ob = {'id': oid, 'index': i, 'kind': kind, 'title': o.get('title', oid),
               'description': o.get('description', o.get('title', oid)),
               'secondary': bool(o.get('secondary', False)), 'marker': bool(o.get('marker', True)),
-              'reward': int(o.get('reward', 0)), 'message': o.get('message'), 'radio': o.get('radio'),
+              'reward': int(_number(o, 'reward', 0, where)), 'message': o.get('message'), 'radio': o.get('radio'),
               'after': o.get('after')}
         if kind == 'reach':
             ob['x'], ob['y'] = _point(o.get('area'), '%s: area' % where)
-            ob['radius'] = float(o.get('radius', 256))
+            ob['radius'] = float(_number(o, 'radius', 256, where))
         elif kind == 'destroy_building':
             nx, ny = _point(o.get('near'), '%s: near' % where)
             named = [b for b in entry['objects'] if b['kind'] == 'building'
@@ -201,10 +238,19 @@ def resolve(spec, catalogue, units):
             b = min(named, key=lambda b: (b['x'] - nx) ** 2 + (b['y'] - ny) ** 2)
             ob.update({'x': b['x'], 'y': b['y'], 'row': b['row'], 'col': b['col'], 'part_id': b.get('id'),
                        'team': b['team'] if b['team'] >= 0 else 1, 'building': b['name']})
-            # where to stand to attack it: the nearest start of the map, known
-            # passable (the building's own centre is inside its footprint)
-            near_start = min(entry['starts'], key=lambda s: (s['x'] - b['x']) ** 2 + (s['y'] - b['y']) ** 2)
-            ob['approach'] = (near_start['x'], near_start['y'])
+            # where to stand to attack it: the spec's approach point, or the
+            # nearest start of the map, known passable (the building's own
+            # centre is inside its footprint), if it is near enough
+            if o.get('approach') is not None:
+                ob['approach'] = _point(o['approach'], '%s: approach' % where)
+            else:
+                near = min(entry['starts'], key=lambda s: (s['x'] - b['x']) ** 2 + (s['y'] - b['y']) ** 2)
+                dist = ((near['x'] - b['x']) ** 2 + (near['y'] - b['y']) ** 2) ** 0.5
+                if dist > MAX_APPROACH:
+                    raise SpecError('%s: the nearest known-passable start is %.0f m from the %s; '
+                                    'give approach = [x, y], a passable point within %.0f m'
+                                    % (where, dist, b['name'], MAX_APPROACH))
+                ob['approach'] = (near['x'], near['y'])
         else:
             group = [p for p in parts if p['group'] == o.get('units') and p['side'] == 'enemy']
             if not group:
@@ -214,6 +260,8 @@ def resolve(spec, catalogue, units):
             ob['y'] = sum(p['y'] for p in group) / len(group)
         ids[oid] = ob
         objectives.append(ob)
+    if not any(not ob['secondary'] for ob in objectives):
+        raise SpecError('no primary objective: the mission could never be won')
     for ob in objectives:
         if ob['after'] and ob['after'] not in ids:
             raise SpecError('objective %s: after %s, which is not an objective' % (ob['id'], ob['after']))
@@ -543,11 +591,30 @@ def render_autoplay(name, objectives):
     """Plays the primary objectives in order: moves to an area, attacks a
     building (by its map cell), guards where a group of units is until it
     is destroyed. Test only."""
-    steps = [o for o in objectives if not o['secondary']]
+    # the primaries, and any secondary a primary waits on (through after)
+    by_id = {o['id']: o for o in objectives}
+    needed = set()
+    for o in objectives:
+        if not o['secondary']:
+            a = o['after']
+            while a and a not in needed:
+                needed.add(a)
+                a = by_id[a]['after']
+    steps = [o for o in objectives if not o['secondary'] or o['id'] in needed]
     states, checks, inits = [], [], []
     for k, o in enumerate(steps):
         nxt = 's%d' % (k + 1) if k + 1 < len(steps) else 'done'
-        inits.append('		point%d[0] = %.1f;\n		point%d[1] = %.1f;\n		point%d[2] = 0;' % (k, o['x'], k, o['y'], k))
+        px, py = o['x'], o['y']
+        if o['kind'] == 'destroy_units':
+            # a wave that marches on one objective's area comes to the
+            # player there: wait for it at that area, rather than walking to
+            # where it started and maybe passing it on the way
+            marches = {p['target'] for p in o['targets']}
+            if all(p['brain'] == 'wave' for p in o['targets']) and len(marches) == 1:
+                area = by_id.get(marches.pop())
+                if area:
+                    px, py = area['x'], area['y']
+        inits.append('		point%d[0] = %.1f;\n		point%d[1] = %.1f;\n		point%d[2] = 0;' % (k, px, k, py, k))
         if o['kind'] == 'reach':
             # a one-point patrol with the attack state, as the wave brain
             # marches: a plain move ignores enemies, and a lance walking
@@ -733,6 +800,10 @@ def main(argv=None):
     ap.add_argument('--autoplay', action='store_true', help='test only: the player units play the objectives')
     args = ap.parse_args(argv)
 
+    if not os.path.isfile(args.catalogue):
+        print('build_mission: no catalogue %s (scripts/map_catalogue.py makes it)' % args.catalogue,
+              file=sys.stderr)
+        return 2
     data = vc.DataTree([args.src_data])
     with open(args.catalogue) as f:
         catalogue = {e['name'].lower(): e for e in json.load(f)}
@@ -743,14 +814,19 @@ def main(argv=None):
     except SpecError as e:
         print('build_mission: %s: %s' % (args.spec, e), file=sys.stderr)
         return 2
+    mapname = model['mission']['map']
+    pak = data.path('missions/%s.pak' % mapname)
+    if not pak:
+        print('build_mission: no loose missions/%s.pak in %s (give the source data, mc2srcdata)'
+              % (mapname, args.src_data), file=sys.stderr)
+        return 2
     for rel, text in files.items():
         path = os.path.join(args.out, *rel.split('/'))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', newline='\n') as f:
             f.write(text)
-    mid, mapname = model['mission']['id'], model['mission']['map']
-    shutil.copyfile(data.path('missions/%s.pak' % mapname),
-                    os.path.join(args.out, 'data', 'missions', '%s.pak' % mid))
+    mid = model['mission']['id']
+    shutil.copyfile(pak, os.path.join(args.out, 'data', 'missions', '%s.pak' % mid))
     print('build_mission: %s: %d files into %s' % (mid, len(files) + 1, args.out))
     return vc.main(['--root', args.out, '--root', args.src_data, '--mission', mid])
 
