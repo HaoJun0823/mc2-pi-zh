@@ -208,18 +208,26 @@ it ran end to end, and say where.
 
 **1. Sources**
 - [ ] Where the user's collection lives, and in what formats
-- [ ] Index it (and Sarna lookups) so later stages cite page and source
-- [ ] Copyright rule applied: facts and structure only, paraphrased, cited
+- [ ] Index it (and Sarna lookups) so later stages cite page and source.
+      Sarna lookups done once by a research agent for Thorin (2026-11-30):
+      three candidate engagements, a recommendation, mech era fit
+- [x] Copyright rule applied: facts and structure only, paraphrased, cited
+      (`campaigns/thorin/bible.md`)
 
 **2. Setting bible**
-- [ ] Bible format (`bible.md`) written and tried on one real conflict
-- [ ] Canon units mapped to the available profiles and variants, gaps listed
+- [x] Bible format (`bible.md`) written and tried on one real conflict:
+      Thorin, Dec 3062 to Feb 3063 (FedCom Civil War), from Sarna
+- [x] Canon units mapped to the available profiles and variants, gaps listed
+      (no Penetrator or Salamander; stand-ins named)
 - [ ] Battle Value for each variant, from the Master Unit List or Sarna
+- [ ] Checked against the sourcebook itself, not only Sarna's summary
 
 **3. Campaign design**
 - [x] `campaign.fit` by hand: one group, literal `CampaignName`, intro and
       briefing hooks (testbed)
-- [ ] Arc on the beat sheet, cast with recurring characters and a rival
+- [ ] Arc on the beat sheet, cast with recurring characters and a rival:
+      drafted for Thorin (`campaigns/thorin/design.md`), awaiting the
+      user's review
 - [ ] Mission graph with a branching group (`NumberToComplete < MissionCount`)
 - [ ] Economy curve: CBills, purchase lists over time, salvage. First data
       point: the testbed's starting cash sized from the lance it is
