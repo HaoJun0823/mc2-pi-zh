@@ -284,6 +284,12 @@ The interface only rests in a headset session, so no desktop run covers it.
 
 ## On the Quest (VR, `future-features/VR-TABLETOP.md`)
 
+- [ ] **Omnitech missions with units waiting off the map** (#197). In MC2 Omnitech:
+      lasko11, finish the tower, gate and turret objectives and go to evac: the
+      enemy Bushwacker comes up from the bottom edge, and once it is dead Evac
+      completes even with allied units nearby. lasko10: all four mechs of the group
+      at the top edge come in (before, its Atlas and Bushwacker stayed off the map).
+      lasko5 plays as before (its truck now drives out from its original start too).
 - [ ] **Small units are easy to point at** (branch `formation-aim`). Infantry, power
       armour and light vehicles take the pointer from about as far off as a medium
       mech does (a 7 m sphere at least, from 3 m). Check that ground right beside a
