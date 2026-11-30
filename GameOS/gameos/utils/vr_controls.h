@@ -138,6 +138,28 @@ int scrollSteps(StickScroll& scroll, float stickY, double seconds);
 // larger axis is the whole push (a part push pans at any heading).
 void headRelativeStick(const float stick[2], float headYaw, float game[2]);
 
+// Called shots on the left stick. Clicked in, it is force fire; clicked in
+// and pushed, it aims at a part of the mech clicked on next: up the head,
+// down the legs, left or right that arm. The larger axis wins; a direction
+// starts at a deflection of 0.5, then holds while its own push stays over 0.3
+// unless another is pushed 0.25 further, so it does not flicker as the thumb
+// eases or rolls round. panHeld: the stick pans nothing from its click until
+// it is let go and back within 0.3 of the centre, so letting go of a push
+// does not scroll the map.
+enum : int {
+    AIM_NONE = 0,
+    AIM_HEAD,
+    AIM_LEGS,
+    AIM_LEFT_ARM,
+    AIM_RIGHT_ARM,
+};
+struct StickAim {
+    int aim = AIM_NONE;
+    bool panHeld = false;
+};
+// The aim this frame, given whether the stick is clicked in and where it is.
+int stickAim(StickAim& state, bool clicked, const float stick[2]);
+
 // Press patterns on a tap button (one with no job while held): a click, a
 // double click (a second press within kDoubleClick seconds of a click's
 // release) and a long press (held kLongPress seconds). A button without a

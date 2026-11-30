@@ -789,4 +789,66 @@ TEST_CASE("stick scroll: a long frame gives a few steps, not a jump")
 	CHECK(vr_controls::scrollSteps(s, 1.0f, 10.0 + 1.0 / vr_controls::kScrollRate) == 1);
 }
 
+TEST_CASE("stick aim: clicked in and pushed, the stick picks a called shot; up is the head")
+{
+	using namespace vr_controls;
+	const float centre[2] = {0.0f, 0.0f};
+	const float up[2] = {0.1f, 0.8f}, down[2] = {-0.1f, -0.8f};
+	const float left[2] = {-0.8f, 0.1f}, right[2] = {0.8f, -0.1f};
+
+	StickAim a;
+	CHECK(stickAim(a, false, up) == AIM_NONE);		// not clicked: the stick pans
+	CHECK(stickAim(a, true, centre) == AIM_NONE);	// clicked, not pushed: force fire
+	CHECK(stickAim(a, true, up) == AIM_HEAD);
+	a = StickAim();
+	CHECK(stickAim(a, true, down) == AIM_LEGS);
+	a = StickAim();
+	CHECK(stickAim(a, true, left) == AIM_LEFT_ARM);
+	a = StickAim();
+	CHECK(stickAim(a, true, right) == AIM_RIGHT_ARM);
+	CHECK(a.aim == AIM_RIGHT_ARM);
+	CHECK(stickAim(a, false, right) == AIM_NONE);	// let go: no aim
+	CHECK(a.aim == AIM_NONE);
+}
+
+TEST_CASE("stick aim: a chosen part holds as the push eases, and on the diagonal")
+{
+	using namespace vr_controls;
+	StickAim a;
+	const float up[2] = {0.0f, 0.8f};
+	CHECK(stickAim(a, true, up) == AIM_HEAD);
+	const float easing[2] = {0.0f, 0.4f};		// under the start, over the stop
+	CHECK(stickAim(a, true, easing) == AIM_HEAD);
+	const float diagonal[2] = {0.6f, 0.6f};		// as far right as up: stays
+	CHECK(stickAim(a, true, diagonal) == AIM_HEAD);
+	const float mostlyRight[2] = {0.9f, 0.3f};	// clearly further right
+	CHECK(stickAim(a, true, mostlyRight) == AIM_RIGHT_ARM);
+	const float back[2] = {0.1f, 0.2f};			// nearly centred
+	CHECK(stickAim(a, true, back) == AIM_NONE);
+	const float weak[2] = {0.0f, 0.4f};			// a new push must reach the start
+	CHECK(stickAim(a, true, weak) == AIM_NONE);
+}
+
+TEST_CASE("stick aim: after a click the stick pans only once back near the centre")
+{
+	using namespace vr_controls;
+	StickAim a;
+	const float centre[2] = {0.0f, 0.0f};
+	const float down[2] = {0.0f, -0.9f};
+	CHECK_FALSE(a.panHeld);
+	stickAim(a, false, down);
+	CHECK_FALSE(a.panHeld);						// an ordinary pan
+	stickAim(a, true, down);
+	CHECK(a.panHeld);							// clicked in: no panning
+	stickAim(a, false, down);
+	CHECK(a.panHeld);							// let go still pushed: no sudden pan
+	const float nearCentre[2] = {0.1f, -0.2f};
+	stickAim(a, false, nearCentre);
+	CHECK_FALSE(a.panHeld);
+	stickAim(a, false, down);
+	CHECK_FALSE(a.panHeld);
+	stickAim(a, true, centre);
+	CHECK(a.panHeld);							// a plain click (force fire) holds it too
+}
+
 }
