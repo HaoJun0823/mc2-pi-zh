@@ -81,3 +81,8 @@ compile_commands.json
 
 # Python bytecode from the scripts and their tests
 __pycache__/
+
+# map catalogue: the full JSON and the dump logs are build products
+# (scripts/map_catalogue.py makes them in about a minute); maps.md is kept
+campaigns/maps.json
+campaigns/maps-logs/

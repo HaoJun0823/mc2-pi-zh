@@ -48,6 +48,14 @@
 #include"objmgr.h"
 #endif
 
+#ifndef BLDNG_H
+#include"bldng.h"
+#endif
+
+#ifndef TURRET_H
+#include"turret.h"
+#endif
+
 #ifndef MOVER_H
 #include"mover.h"
 #endif
@@ -326,8 +334,75 @@ float forcedFrameRate = -1.0f;
 extern bool 			invulnerableON;		//Used for tutorials so mechs can take damage, but look like they are taking damage!  Otherwise, I'd just use NOPAIN!!
 
 #define DEFAULT_SKY			1
+
+//----------------------------------------------------------------------------------
+// MC2_OFFMAP_REPORT=1 (scripts/offmap_scan.py): on a mission's first frame,
+// one [OFFMAP] line for each unit standing in the off-map strip along the
+// map's edge, where units wait to come on. A unit there that never gets
+// out can leave an objective that needs it impossible. With
+// MC2_OFFMAP_AFTER=<seconds>, the same list again (as [OFFMAP-AFTER])
+// once that much mission time has passed: who is still there.
+static bool offMapAfterDone = false;
+static void reportOffMapUnits (const char* missionName, const char* tag = "OFFMAP")
+{
+	static const char* report = getenv("MC2_OFFMAP_REPORT");
+	if (!report || (report[0] != '1') || !ObjectManager || !GameMap || !land)
+		return;
+	long count = 0;
+	for (long i = 0; i < ObjectManager->getNumMovers(); i++)
+	{
+		MoverPtr mover = ObjectManager->getMover(i);
+		if (!mover || !mover->getExists() || mover->isDestroyed())
+			continue;
+		int row = 0, col = 0;
+		land->worldToCell(mover->getPosition(), row, col);
+		if (!GameMap->inBounds(row, col) || !GameMap->getOffMap(row, col))
+			continue;
+		const char* side = "enemy";
+		if (mover->getCommanderId() == Commander::home->getId())
+			side = "player";
+		else if (Team::home && Team::home->isFriendly(mover->getTeam()))
+			side = "ally";
+		printf("[%s] %s: %s, %s (team %ld, commander %ld), starts off the map at %.0f %.0f (cell %d,%d)\n",
+			tag, missionName, mover->getName(), side, (long)mover->getTeamId(), (long)mover->getCommanderId(),
+			mover->getPosition().x, mover->getPosition().y, row, col);
+		count++;
+	}
+	printf("[%s] %s: %ld unit(s) start off the map\n", tag, missionName, count);
+	fflush(stdout);
+}
+
 //----------------------------------------------------------------------------------
 // class Mission
+//---------------------------------------------------------------------------
+// MC2_DUMP_OBJECTS: one line per building and turret, as the objectives find
+// them, and the map's size. Read by scripts/map_catalogue.py. id is the part
+// id ABL orders take (coreAttack): computing it from the cell misses buildings
+// keyed by another of their cells.
+static void dumpObject (const char* kind, GameObjectPtr obj)
+{
+	if (!obj)
+		return;
+	int row = 0, col = 0;
+	obj->getCellPosition(row, col);
+	const char* name = obj->getName();
+	printf("[OBJECT] %s type=%ld class=%d team=%ld x=%.6f y=%.6f row=%d col=%d id=%ld name=\"%s\"\n",
+		kind, obj->getTypeHandle(), (int)obj->getObjectClass(), obj->getTeamId(),
+		obj->getPosition().x, obj->getPosition().y, row, col, obj->getPartId(), name ? name : "");
+}
+
+static void dumpMapObjects (const char* missionName)
+{
+	printf("[MAP] %s side=%.1f vertices=%ld buildings=%ld turrets=%ld\n", missionName,
+		Terrain::worldUnitsMapSide, Terrain::realVerticesMapSide,
+		ObjectManager->getNumBuildings(), ObjectManager->getNumTurrets());
+	for (long i = 0; i < ObjectManager->getNumBuildings(); i++)
+		dumpObject("building", ObjectManager->getBuilding(i));
+	for (long i = 0; i < ObjectManager->getNumTurrets(); i++)
+		dumpObject("turret", ObjectManager->getTurret(i));
+	fflush(stdout);
+}
+
 long Mission::update (void)
 {
 	if (active)
@@ -340,6 +415,18 @@ long Mission::update (void)
 		{
 			gos_MarkGameplayStarted(missionFileName);
 			gameplayMarked = true;
+			// For the map catalogue (scripts/map_catalogue.py): every building
+			// and turret as objectives see them (exact positions and cells)
+			if (getenv("MC2_DUMP_OBJECTS"))
+				dumpMapObjects(missionFileName);
+			reportOffMapUnits(missionFileName);
+			offMapAfterDone = false;	// once per mission, not per process
+		}
+		static const char* offMapAfter = getenv("MC2_OFFMAP_AFTER");
+		if (offMapAfter && !offMapAfterDone && (scenarioTime >= (float)atof(offMapAfter)))
+		{
+			offMapAfterDone = true;
+			reportOffMapUnits(missionFileName, "OFFMAP-AFTER");
 		}
 
 		// before any brain or the mission script runs this frame
