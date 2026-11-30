@@ -4356,7 +4356,12 @@ long Mover::calcGlobalPath (GlobalPathStep* globalPath, GameObjectPtr obj, Stuff
 	if (goalArea == -1)
 		return(0);
 
-	bool startAreaOpen = (startArea >= 0) && GlobalMoveMap[moveLevel]->areas[startArea].open;
+	// an off-map area (the strip along a map's edge where units wait to come
+	// in) is kept closed, and calcPath opens it when the path starts or ends
+	// there: so a unit in it may plan, as the pilot's own check allows
+	// (MechWarrior::calcMovePath). Without this a unit in the strip never got a
+	// long-range path and stayed there (Omnitech lasko5's truck, lasko11).
+	bool startAreaOpen = (startArea >= 0) && (GlobalMoveMap[moveLevel]->areas[startArea].open || GlobalMoveMap[moveLevel]->areas[startArea].offMap);
 	long numSteps = -1;
 	if (startAreaOpen) {
 		if (numFunctionalWeapons > 0)
