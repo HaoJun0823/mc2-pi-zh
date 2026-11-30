@@ -5,6 +5,10 @@ content takes before skills are written for it. Step 1 of the order of work in
 `planning/future-features/MISSION-AUTHORING.md`; what it found is at the end
 of this file.
 
+tb_01 is also written as a spec, `tb_01.toml`, which `scripts/build_mission.py`
+builds into an equivalent mission; `tb_02.toml` ("Fuel Run", on mc2_03's map)
+exists only as a spec. The hand-written files below stay as the reference.
+
 ## The mission
 
 "Testbed: Airfield Raid", on mc2_01's map. A player lance (Werewolf, two
@@ -57,7 +61,9 @@ cd ../mc2game-testbed && ./mc2 -mission tb_01
 ```
 
 Autoplay: install with `--autoplay` and run long enough to finish
-(`--frames 27000 --timeout 600`). The run passes on `[MISSION] ended: won`, and
+(`--frames 36000 --timeout 600`: the relief lance falls anywhere from 90 s to
+140 s in, and the win follows a few seconds later, so 27000 frames is too
+tight). The run passes on `[MISSION] ended: won`, and
 the `[OBJECTIVE]` lines show the chain with mission times. On 2026-11-20
 (Linux desktop GL, llvmpipe): airfield 19.5 s, hangar 28.9 s, guards 58.2 s,
 relief lance 101.0 s, won.
@@ -66,9 +72,15 @@ relief lance 101.0 s, won.
 
 1. **Unit brains go in `data/missions/warriors/`**: `system.cfg` sets
    `warriorPath` there (the default in `paths.cpp` is `profiles/`).
-2. **No comments in a FIT file.** The reader searches the raw text for
-   `[block]` and key names, so a note that names a block can be found
-   instead of the block. `install.sh` strips `//` lines.
+2. **What the FIT reader really reads** (corrected 2026-11-30, from
+   `mclib/inifile.cpp`): a block starts only at a line whose first character
+   is `[`, and a key only at a line that starts with its type and name
+   (`ul NumParts`, matched ignoring case, and only with the type the code
+   reads it as). So `//` comment lines are harmless (the first note here said
+   otherwise), but an indented line is not read, a key with the wrong type
+   prefix is not read, and a line inside a multi-line string that starts with
+   `[` ends the string and starts a block. `scripts/validate_campaign.py`
+   checks all three. `install.sh` still strips `//` lines.
 3. **A map is reused by copying its `.pak`** under the new mission's name (it
    is found by name; 171 KB here). The map's own blocks are `[Cameras]`,
    `[Water]`, `[Terrain]`, `[ForestN]`, `[Weather]`, `[TheSky]` and

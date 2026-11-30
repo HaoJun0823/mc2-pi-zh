@@ -1,0 +1,136 @@
+# tb_02, "Fuel Run": a second testbed mission, on mc2_03's map, written
+# only as a spec (scripts/build_mission.py) to show the builder is not tuned
+# to tb_01: a strike and a fighting return, with a counter-attack released
+# by the strike.
+
+[mission]
+id = "tb_02"
+name = "Testbed: Fuel Run"
+map = "mc2_03"
+drop_weight = 200
+resource_points = 24000
+summary = "Testbed mission: burn the fuel depot in the town, then get back to the drop zone."
+briefing = """The garrison's vehicles run on one fuel depot, a large tank at the
+north end of the town. Burn it.
+
+Two light units watch the depot. Expect the town's reserve to come after you
+once the tank goes up: fall back to the drop zone and hold there."""
+
+# the player's lance, at mc2_03's four player starts
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = 0
+
+[[unit]]
+side = "player"
+unit = "Werewolf"
+pilot = "pmwflash"
+at = 1
+
+[[unit]]
+side = "player"
+unit = "Hunchback"
+pilot = "pmwchopper"
+at = 2
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwdagger"
+at = 3
+
+# the depot's watch: next to the tank
+[[unit]]
+side = "enemy"
+unit = "Flea"
+skill = "green"
+at = 4
+group = "watch"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "green"
+at = 8
+group = "watch"
+brain = "guard"
+
+# the reserve: further into the town, released when the depot burns
+[[unit]]
+side = "enemy"
+unit = "UrbanMech"
+skill = "regular"
+at = 6
+group = "reserve"
+brain = "wave"
+release = "depot"
+target = "dropzone"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "regular"
+at = 7
+group = "reserve"
+brain = "wave"
+release = "depot"
+target = "dropzone"
+
+[[unit]]
+side = "enemy"
+unit = "Flea"
+skill = "regular"
+at = 37
+group = "reserve"
+brain = "wave"
+release = "depot"
+target = "dropzone"
+
+[[objective]]
+id = "depot"
+title = "1. Destroy the Fuel Depot"
+description = "Destroy the large fuel tank at the north end of the town."
+kind = "destroy_building"
+building = "Large Fuel Tank"
+near = [-1045, -619]
+reward = 8000
+message = "The tank's gone up. The town reserve is moving: back to the drop zone."
+
+[[objective]]
+id = "dropzone"
+title = "2. Return to the Drop Zone"
+description = "Get back to where you landed."
+kind = "reach"
+area = [-1515.0, -4650.0]
+radius = 300
+after = "depot"
+reward = 4000
+message = "At the drop zone. Dustoff inbound."
+
+[[objective]]
+id = "watch"
+title = "Destroy the Depot Watch"
+description = "Destroy the two light units guarding the depot."
+kind = "destroy_units"
+units = "watch"
+secondary = true
+marker = false
+reward = 2000
+
+[[objective]]
+id = "reserve"
+title = "Destroy the Reserve"
+description = "Destroy the town reserve that comes after you."
+kind = "destroy_units"
+units = "reserve"
+after = "depot"
+secondary = true
+marker = false
+reward = 5000
+
+[purchase]
+mechs = ["werewolf", "bushwacker", "hunchback"]
+pilots = ["PMWFlash", "PMWHacksaw", "PMWChopper", "PMWDagger"]

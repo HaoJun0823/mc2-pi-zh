@@ -198,8 +198,10 @@ The validator (`scripts/validate_campaign.py`, unit tested):
   objective condition's `PositionX`/`PositionY` equals a part's start
   position or a building's position exactly (that is how the engine finds
   them; an unmatched building leaves a null for `Status()`); every flag that
-  activates an objective is set somewhere; no comment lines (the FIT reader
-  has none, and finds block names in them); a reused map's textures are
+  activates an objective is set somewhere; every line is read as the engine
+  reads it (blocks and keys only from the first character, keys with the type
+  prefix the code reads them with, no string line starting with `[`;
+  comments are harmless); a reused map's textures are
   found: `[ColorMap] ColorMapName` (or else the `.pak`'s name) has a
   `textures/<name>.tga`, `.burnin.tga` or `.burnin.jpg`. Without it the
   terrain draws pink and nothing in the log or any run says so.
@@ -233,10 +235,41 @@ context in one pass).
    into the validator above. It also found and fixed a crash at the end of
    every won `-mission` run. Not yet played by a person.
 2. **Validator**, test-first against stock missions (all must pass) and broken
-   fixtures.
-3. **Map catalogue** for stock maps.
+   fixtures. Built 2026-11-30 (`scripts/validate_campaign.py`, branch
+   `campaign-validator`; 39 tests in `scripts/tests/`): counts, references,
+   unit positions, flags, comment lines, map textures (a reused map's pink
+   terrain is an error that names the fix), movies and sounds. All 46 stock
+   missions and both stock campaigns pass with no errors; `install.sh` runs
+   it on what it installs. Not yet: buildings named by objectives (needs the
+   map catalogue), unit profiles and variants, purchase components, text
+   lengths.
+3. **Map catalogue** for stock maps. Built 2026-11-30 (branch `map-catalogue`):
+   `scripts/map_catalogue.py` writes `campaigns/maps.md` and `maps.json` from
+   each mission file (size, sky, rain, water, color map, part starts with
+   team and unit, nav markers, the buildings its objectives name) and an
+   engine dump (`MC2_DUMP_OBJECTS=1`, `code/mission.cpp`: every building and
+   turret with type, name, team, exact position and map cell, as objectives
+   see them). The dump settled the cell convention: an objective's `CellX`
+   is the map row, `CellY` the column. Not yet: passable regions beyond the
+   known starts, a picture of each map.
 4. `mc2-mission-design` + `mc2-mission-build` + `mc2-mission-validate`, proved
-   by rebuilding the test mission from a spec.
+   by rebuilding the test mission from a spec. Builder done 2026-11-30
+   (`scripts/build_mission.py`, branch `mission-builder`): a TOML spec
+   (`campaigns/testbed/tb_01.toml`, `tb_02.toml`) of units at catalogue
+   starts, objectives (reach, destroy a building by name near a point,
+   destroy a group) with `after` chaining, guard and wave brains from
+   templates, a purchase list whose components come from a stock list that
+   sells the same mechs, and an autoplay brain. tb_01 built from its spec
+   validates, wins under autoplay and looks right in game. tb_02, on mc2_03's
+   map, validates and its chain works (depot, released reserve), and a
+   fixed-step run wins; free runs do not always, because **a reused map keeps
+   its own turrets on their stock teams** (five enemy turrets near tb_02's
+   route): mission design must count them, and a spec option to remove or
+   neutralise them is the next builder feature. Also found: ABL attack
+   orders need a building's real part id (now in the catalogue), a
+   known-passable point to walk to first, and "obliterate" for neutral
+   buildings. Not yet: `mc2-mission-design` (writing the spec), the
+   turret option, more objective kinds (escort, defend, timed).
 5. `mc2-lore` + `mc2-campaign-design`, proved by a three-mission campaign from
    one canon conflict.
 

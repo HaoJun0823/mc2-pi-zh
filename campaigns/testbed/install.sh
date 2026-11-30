@@ -41,8 +41,9 @@ mkdir -p "$MISSIONS/warriors" "$GAME_DIR/data/campaign"
 cp "$SRC_DATA/missions/$MAP_MISSION.pak" "$MISSIONS/$NAME.pak"
 
 # The mission file: the map's own blocks from the stock mission, then the
-# authored blocks with their // notes removed (the FIT reader has no comment
-# syntax: it searches the raw text for block and key names).
+# authored blocks with their // notes removed (harmless to the engine, which
+# reads blocks and keys only from the start of a line, but kept out of the
+# installed file).
 {
     tr -d '\r' < "$SRC_DATA/missions/$MAP_MISSION.fit" | awk '
         /^\[/ { keep = ($0 ~ /^\[(Cameras|Water|Terrain|Weather|TheSky|ColorMap)\]$/ || $0 ~ /^\[Forest[0-9]+\]$/) }
@@ -77,3 +78,10 @@ if [ "$CAMPAIGN" = 1 ]; then
 fi
 
 echo "installed $NAME into $GAME_DIR"
+
+# Check what was installed (stage 7 of the pipeline): the game folder first,
+# then the source data for what the mission reuses.
+REPO="$(cd "$HERE/../.." && pwd)"
+CHECK=(--mission "$NAME")
+[ "$CAMPAIGN" = 1 ] && CHECK=(--campaign "$GAME_DIR/data/campaign/campaign.fit")
+python3 "$REPO/scripts/validate_campaign.py" --root "$GAME_DIR" --root "$SRC_DATA" "${CHECK[@]}"
