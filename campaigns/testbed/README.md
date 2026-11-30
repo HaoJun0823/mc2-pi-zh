@@ -38,9 +38,11 @@ Secondary: destroy the two hover tanks guarding the field
 | `purchase_tb01.fit` | What logistics sells before the mission |
 | `campaign.fit` | A one-group campaign holding tb_01, with an intro (`PreVideo`) and a briefing (`Video`) |
 | `install.sh` | Assembles and copies it all into a game directory (`--media` also builds the media) |
-| `media/lines.txt` | The spoken lines: id, voice, text |
-| `media/voice.ps1` | Speaks them with Windows voices into `media/voice/<id>.wav` (stand-ins) |
-| `media/build_media.sh` | Turns the voice lines and stock art into the movies and radio WAVs |
+| `media/lines.txt` | The spoken lines: id, speaker, text |
+| `media/cast.txt` | One Kokoro voice (and speed) per speaker |
+| `media/voice.py` | Speaks the lines with Kokoro into `media/voice/<id>.wav` |
+| `media/shots.txt` | The stills, with an image prompt for each; `media/art/<shot>.png` replaces a stand-in |
+| `media/build_media.sh` | Turns the voice lines, art and stock stand-ins into the movies and radio WAVs |
 
 ## Install and run
 
@@ -137,18 +139,22 @@ relief lance 101.0 s, won.
 ## Media (the spike)
 
 Voice and stills, no engine changes: does narration plus still images, built
-by script, carry a briefing and radio chatter? The images and voices here are
-stand-ins (stock art and Windows speech voices); real art and recordings drop
-in as replacement files.
+by script, carry a briefing and radio chatter? The voices are Kokoro, one per
+character (`media/cast.txt`); the intro's images are stand-ins from stock art
+until the prompted stills in `media/shots.txt` are made; any voice line or
+still can be replaced by a file.
 
 | Movie | Plays | Hook | Built from |
 |---|---|---|---|
-| `tb_intro.mpg` (640x360, 15 s) | full screen at New Campaign | group `PreVideo` | planet, map pan, the lance's mech-lab schematics; narrator (George) |
-| `tb_brief.mpg` (512x512, 23 s) | mission selection's video pane | group `Video` | the map with markers, panning drop point, airfield, north; commander (Susan) |
-| `tb_radioN.mpg` (256x144, 8-9 s) | the in-mission comms window | objective `PlayBIK` action | the pilot's portrait card; radio-filtered voice (Hazel; George pitched down for Chopper) |
+| `tb_intro.mpg` (960x540, 16 s) | full screen at New Campaign | group `PreVideo` | `art/intro1-3.png`, else planet, map pan, the lance's mech-lab schematics; Narrator (`bm_george`) |
+| `tb_brief.mpg` (512x512, 16 s) | mission selection's video pane | group `Video` | the map with a grid and labelled markers, panning drop point, airfield, north; Command (`bf_emma`) |
+| `tb_radioN.mpg` (256x144, 5-6 s) | the in-mission comms window | objective `PlayBIK` action | the pilot's card with the pilot's own stock video clip; radio-filtered voice (Flash `af_bella`, Chopper `am_fenrir`) |
 
-To redo a line: change `media/lines.txt`, run `media/voice.ps1` (Windows),
-or drop a recording in as `media/voice/<id>.wav`, then `install.sh --media`.
+To redo a line: change `media/lines.txt` or `media/cast.txt` and run
+`media/voice.py` (setup in its header; `--only radio2` for one line), or drop
+a recording in as `media/voice/<id>.wav`. To add art: make the image from its
+prompt in `media/shots.txt`, save it as `media/art/<shot>.png`. Then
+`install.sh --media`.
 
 Seen working on Linux desktop GL (Xvfb captures and an in-game screenshot):
 the intro plays full screen with its captions, and the first radio call plays

@@ -202,8 +202,9 @@ back to an earlier one (playtest to mission design is the usual loop).
 
 What each stage has been tested on so far, and what is still to do. The
 evidence is the testbed (`campaigns/testbed/`: tb_01 and a one-group
-campaign, PR #178, #187) and the media spike (PR #195). Tick an item only
-when it ran end to end, and say where.
+campaign, PR #178, #187), the media spike (PR #195), and the validator, map
+catalogue and mission builder (PR #198, #199, #200). Tick an item only when
+it ran end to end, and say where.
 
 **1. Sources**
 - [ ] Where the user's collection lives, and in what formats
@@ -228,9 +229,14 @@ when it ran end to end, and say where.
 
 **4. Mission design**
 - [x] One mission designed by hand on a reused stock map (tb_01)
-- [ ] Spec format (`missions/<m>.md`) written, and a mission built from it
-- [ ] Map catalogue: every stock map's size, buildings with exact
-      positions, known-passable start points
+- [x] Spec format: a TOML mission spec (`campaigns/testbed/tb_01.toml`,
+      `tb_02.toml`) that `scripts/build_mission.py` builds (#200)
+- [ ] A design-level `missions/<m>.md` (beats, spoken lines, shot list)
+      that the TOML spec and the media files come from
+- [x] Map catalogue: every stock map's size, buildings with exact
+      positions and part ids, known-passable start points (`campaigns/maps.md`,
+      #199); 42 of 46 maps, no passable regions beyond the starts yet
+- [ ] A reused map's own turrets counted, removed or neutralised (tb_02)
 - [ ] Objective patterns beyond tb_01's (escort, defend, timed, withdrawal,
       failure conditions)
 
@@ -240,27 +246,37 @@ when it ran end to end, and say where.
 - [x] Objectives chained by flags, literal text, a trigger-released wave
       (`tb_01_wave.abl`), a guard brain
 - [x] Purchase file that actually offers its mechs (finding 6)
-- [ ] Generated from a spec rather than written by hand
-- [ ] Autoplay brain generated from the objective list (tb_autoplay is
-      hand-written)
+- [x] Generated from a spec rather than written by hand (tb_01, tb_02, #200)
+- [x] Autoplay brain generated from the objective list; tb_01 wins under
+      it (#200)
+- [ ] `campaign.fit` for several missions generated too
 
 **6. Media**
 - [x] Narrated intro (`PreVideo`), briefing (`Video`) and radio calls
       (`PlayBIK`) built by script, no engine change; the user found
       narration far more compelling than text (2026-11-30)
 - [x] Intro and first radio call seen on screen (Linux desktop GL)
-- [ ] Voice casting: one voice per character from a better voice source,
-      or recordings
-- [ ] Real art: anime-style stills with consistent characters, pilot
-      portraits to replace the 76x54 stock faces
-- [ ] Image list and prompts written by mission design (stage 4)
+- [x] Voice casting: one Kokoro voice per character (`media/cast.txt`,
+      `media/voice.py`: local, CPU, Apache-2.0), any line replaceable by a
+      recording; levels even across lines. Not yet judged by ear
+- [x] Radio calls show the pilot's own stock video clip (static, then the
+      pilot talking, looped), not a still portrait
+- [x] A shot list with an image prompt per shot (`media/shots.txt`); a
+      shot's `art/<shot>.png` replaces its stand-in (checked with a test image)
+- [ ] Real art: the prompted stills made (by the user, in an image
+      service; no GPU here), with consistent characters across shots
+- [ ] Image list and prompts written by mission design (stage 4); the
+      testbed's are by hand
 - [ ] Briefing pane seen on screen; sound checked by ear on PC and Quest
 - [ ] Pacing: the win call fits before the mission ends (finding 17)
 
 **7. Static checks**
-- [ ] `scripts/validate_campaign.py`, test-first against every stock mission
-- [ ] Each check in the validator list above (counts, references, exact
-      positions, flags, no comments, map textures, purchase components)
+- [x] `scripts/validate_campaign.py`, test-first against every stock
+      mission: 46 missions, no errors (#198); the builder runs it on
+      everything it builds
+- [x] Counts, references, exact positions, flags, no comments, map textures,
+      movies and sounds
+- [ ] Purchase components, unit profiles and variants, text lengths
 
 **8. Run checks**
 - [x] Smoke: loads and runs without `STOP` (`smoke.sh`)
@@ -411,6 +427,6 @@ design skills need to know.
 - Which sourcebooks you own as PDFs, for the skills to read locally.
 - Distribution: BattleTech names are Topps/Catalyst trademarks; check
   Catalyst's fan-content policy before a campaign is published.
-- Voice and images: which providers (the spike used Windows speech voices
-  and stock art as stand-ins), at what cost, under what licence; character
-  consistency across stills.
+- Images: which generator the user makes the prompted stills in, under what
+  licence, and how characters stay consistent across stills. (Voices are
+  settled: Kokoro, local and Apache-2.0, or recordings.)
