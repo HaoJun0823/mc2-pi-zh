@@ -178,6 +178,113 @@ Checklist a design must answer:
   weight, brain mix; easier first missions.
 - **Voice**: briefings in character; radio lines at objective flags.
 
+## The pipeline
+
+Campaign generation runs as stages. Each stage writes files the next one
+reads (in `campaigns/<name>/`), so a person can review, edit or redo any
+stage without redoing the rest, and a later stage's findings can send work
+back to an earlier one (playtest to mission design is the usual loop).
+
+| # | Stage | Input | Output | Done by |
+|---|---|---|---|---|
+| 1 | Sources | The user's BattleTech collection, Sarna | An indexed library the later stages cite | `mc2-lore` |
+| 2 | Setting bible | A conflict or era | `bible.md`: dates, factions, places, people, units mapped to available variants, BV | `mc2-lore` |
+| 3 | Campaign design | Bible, scope | `design.md`: arc on the beat sheet, mission graph, cast, economy curve, difficulty budget; `campaign.fit` | `mc2-campaign-design` |
+| 4 | Mission design | A graph slot | `missions/<m>.md`: map, objectives and flags, forces, triggers, beats, spoken lines, image list | `mc2-mission-design` |
+| 5 | Mission build | Mission spec | `<m>.mission.fit`, `<m>.abl`, brains, purchase file, autoplay brain | `mc2-mission-build` |
+| 6 | Media | Spoken lines, image list, cast | voices, stills and portraits, then movies and radio WAVs | media step (`build_media.sh`) |
+| 7 | Static checks | Built files | Validator report | `validate_campaign.py` |
+| 8 | Run checks | Installed campaign | Smoke, in-game screenshots, autoplay win, UI walk | `mc2-mission-validate` |
+| 9 | Playtest | The campaign, on PC and Quest | Notes: fun, difficulty, bugs; back to 3 or 4 | a person |
+| 10 | Package | A finished campaign | Installed in a game folder or on the Quest; later, a release | `install.sh`, adb, `release.yml` |
+
+### Status
+
+What each stage has been tested on so far, and what is still to do. The
+evidence is the testbed (`campaigns/testbed/`: tb_01 and a one-group
+campaign, PR #178, #187) and the media spike (PR #195). Tick an item only
+when it ran end to end, and say where.
+
+**1. Sources**
+- [ ] Where the user's collection lives, and in what formats
+- [ ] Index it (and Sarna lookups) so later stages cite page and source
+- [ ] Copyright rule applied: facts and structure only, paraphrased, cited
+
+**2. Setting bible**
+- [ ] Bible format (`bible.md`) written and tried on one real conflict
+- [ ] Canon units mapped to the available profiles and variants, gaps listed
+- [ ] Battle Value for each variant, from the Master Unit List or Sarna
+
+**3. Campaign design**
+- [x] `campaign.fit` by hand: one group, literal `CampaignName`, intro and
+      briefing hooks (testbed)
+- [ ] Arc on the beat sheet, cast with recurring characters and a rival
+- [ ] Mission graph with a branching group (`NumberToComplete < MissionCount`)
+- [ ] Economy curve: CBills, purchase lists over time, salvage
+- [ ] Difficulty budget per mission (enemy BV against expected player BV)
+- [ ] Operation screen of its own (finding 12: the stock one brings its
+      marker position)
+- [ ] Installed under its own name, not `campaign.fit` (finding 18)
+
+**4. Mission design**
+- [x] One mission designed by hand on a reused stock map (tb_01)
+- [ ] Spec format (`missions/<m>.md`) written, and a mission built from it
+- [ ] Map catalogue: every stock map's size, buildings with exact
+      positions, known-passable start points
+- [ ] Objective patterns beyond tb_01's (escort, defend, timed, withdrawal,
+      failure conditions)
+
+**5. Mission build**
+- [x] Mission file from the map's blocks plus authored blocks, `[ColorMap]`
+      pointed at the map's textures (`install.sh`)
+- [x] Objectives chained by flags, literal text, a trigger-released wave
+      (`tb_01_wave.abl`), a guard brain
+- [x] Purchase file that actually offers its mechs (finding 6)
+- [ ] Generated from a spec rather than written by hand
+- [ ] Autoplay brain generated from the objective list (tb_autoplay is
+      hand-written)
+
+**6. Media**
+- [x] Narrated intro (`PreVideo`), briefing (`Video`) and radio calls
+      (`PlayBIK`) built by script, no engine change; the user found
+      narration far more compelling than text (2026-11-30)
+- [x] Intro and first radio call seen on screen (Linux desktop GL)
+- [ ] Voice casting: one voice per character from a better voice source,
+      or recordings
+- [ ] Real art: anime-style stills with consistent characters, pilot
+      portraits to replace the 76x54 stock faces
+- [ ] Image list and prompts written by mission design (stage 4)
+- [ ] Briefing pane seen on screen; sound checked by ear on PC and Quest
+- [ ] Pacing: the win call fits before the mission ends (finding 17)
+
+**7. Static checks**
+- [ ] `scripts/validate_campaign.py`, test-first against every stock mission
+- [ ] Each check in the validator list above (counts, references, exact
+      positions, flags, no comments, map textures, purchase components)
+
+**8. Run checks**
+- [x] Smoke: loads and runs without `STOP` (`smoke.sh`)
+- [x] Autoplay: wins headless with every objective logged in order
+      (`--autoplay`, `[OBJECTIVE]`, `[MISSION] ended: won`, also under
+      `--deterministic`)
+- [x] UI walk: New Campaign through purchase to launch
+- [x] In-game screenshot (`-bench`, `MC2_SHOT_FRAME`), looked at by the agent
+- [ ] All of it from one command per campaign, every mission
+- [ ] In CI, on a campaign kept as a fixture
+
+**9. Playtest**
+- [x] Played on a Quest 3: the mission works (found the pink terrain)
+- [x] Narrated media watched and judged by the user
+- [ ] Played by hand on the PC (`HARDWARE-TESTS.md`)
+- [ ] A difficulty pass: too easy, too hard, too short; tuned and replayed
+- [ ] A multi-mission campaign played start to finish
+
+**10. Package**
+- [x] Installed into a WSL game folder (`install.sh`) and pushed to the
+      Quest's stock app by adb
+- [ ] A campaign in its own folder or package that a player can install
+- [ ] Catalyst's fan-content policy checked before anything is published
+
 ## Approach: five skills and a validator
 
 | Skill | Input | Output (in `campaigns/<name>/`) |
@@ -230,6 +337,9 @@ context in one pass).
 
 ## Order of work
 
+What is tested and what is left is tracked per stage under "The pipeline"
+above; this is the order the stages get built in.
+
 1. **Hand-built test mission.** Done 2026-11-20 (`campaigns/testbed/`, branch
    `mission-testbed`): tb_01 on mc2_01's map, three primaries chained by
    flags, a relief lance released by a trigger, a secondary, literal text, a
@@ -245,6 +355,10 @@ context in one pass).
    by rebuilding the test mission from a spec.
 5. `mc2-lore` + `mc2-campaign-design`, proved by a three-mission campaign from
    one canon conflict.
+
+Media (stage 6) was proved early, out of this order, by the media spike
+(2026-11-29, PR #195): it decides how much of a campaign is spoken, which the
+design skills need to know.
 
 ## Verification
 
