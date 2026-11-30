@@ -42,7 +42,8 @@ STRUCTURE_CONDITIONS = {4: 'DestroySpecificStructure', 9: 'CaptureOrDestroySpeci
                         15: 'CaptureStructure', 17: 'GuardSpecificStructure'}
 
 OBJECT_LINE = re.compile(r'^\[OBJECT\] (\w+) type=(-?\d+) class=(-?\d+) team=(-?\d+) '
-                         r'x=(-?[\d.]+) y=(-?[\d.]+) row=(-?\d+) col=(-?\d+) name="(.*)"\s*$')
+                         r'x=(-?[\d.]+) y=(-?[\d.]+) row=(-?\d+) col=(-?\d+)(?: id=(-?\d+))? '
+                         r'name="(.*)"\s*$')
 MAP_LINE = re.compile(r'^\[MAP\] (\S+) side=([\d.]+) vertices=(\d+) buildings=(\d+) turrets=(\d+)')
 
 
@@ -128,9 +129,13 @@ def parse_dump(text):
         m = OBJECT_LINE.match(line)
         if m:
             seen = True
-            objects.append({'kind': m.group(1), 'type': int(m.group(2)), 'class': int(m.group(3)),
-                            'team': int(m.group(4)), 'x': float(m.group(5)), 'y': float(m.group(6)),
-                            'row': int(m.group(7)), 'col': int(m.group(8)), 'name': m.group(9)})
+            obj = {'kind': m.group(1), 'type': int(m.group(2)), 'class': int(m.group(3)),
+                   'team': int(m.group(4)), 'x': float(m.group(5)), 'y': float(m.group(6)),
+                   'row': int(m.group(7)), 'col': int(m.group(8)), 'name': m.group(10)}
+            if m.group(9) is not None:
+                # the part id ABL orders take (coreAttack); older dumps lack it
+                obj['id'] = int(m.group(9))
+            objects.append(obj)
     return {'side': side, 'objects': objects, 'expected': expected} if seen else None
 
 

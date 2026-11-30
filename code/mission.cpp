@@ -376,7 +376,9 @@ static void reportOffMapUnits (const char* missionName, const char* tag = "OFFMA
 // class Mission
 //---------------------------------------------------------------------------
 // MC2_DUMP_OBJECTS: one line per building and turret, as the objectives find
-// them, and the map's size. Read by scripts/map_catalogue.py.
+// them, and the map's size. Read by scripts/map_catalogue.py. id is the part
+// id ABL orders take (coreAttack): computing it from the cell misses buildings
+// keyed by another of their cells.
 static void dumpObject (const char* kind, GameObjectPtr obj)
 {
 	if (!obj)
@@ -384,9 +386,9 @@ static void dumpObject (const char* kind, GameObjectPtr obj)
 	int row = 0, col = 0;
 	obj->getCellPosition(row, col);
 	const char* name = obj->getName();
-	printf("[OBJECT] %s type=%ld class=%d team=%ld x=%.6f y=%.6f row=%d col=%d name=\"%s\"\n",
+	printf("[OBJECT] %s type=%ld class=%d team=%ld x=%.6f y=%.6f row=%d col=%d id=%ld name=\"%s\"\n",
 		kind, obj->getTypeHandle(), (int)obj->getObjectClass(), obj->getTeamId(),
-		obj->getPosition().x, obj->getPosition().y, row, col, name ? name : "");
+		obj->getPosition().x, obj->getPosition().y, row, col, obj->getPartId(), name ? name : "");
 }
 
 static void dumpMapObjects (const char* missionName)

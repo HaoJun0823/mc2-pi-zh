@@ -154,6 +154,14 @@ class Dump(unittest.TestCase):
         whole = mc.catalogue_entry('m1', mc.mission_facts(MISSION, 'm1'), mc.parse_dump(LOG))
         self.assertNotIn('incomplete', mc.render_markdown([whole]))
 
+    def test_part_id(self):
+        # newer dumps carry the part id ABL orders take; older ones do not
+        line = ('[OBJECT] building type=600 class=16 team=-1 x=1.000000 y=2.000000 '
+                'row=3 col=4 id=1234567 name="Large Fuel Tank"\n')
+        o = mc.parse_dump('[MAP] m side=1.0 vertices=1 buildings=1 turrets=0\n' + line)['objects'][0]
+        self.assertEqual((o['id'], o['name']), (1234567, 'Large Fuel Tank'))
+        self.assertNotIn('id', mc.parse_dump(LOG)['objects'][0])
+
     def test_no_dump_lines(self):
         self.assertIsNone(mc.parse_dump('nothing here\n'))
 
