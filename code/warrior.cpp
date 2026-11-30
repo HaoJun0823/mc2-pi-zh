@@ -3168,8 +3168,15 @@ long MechWarrior::calcMovePath (long selectionIndex, unsigned long moveParams) {
 
 		GlobalPathStepPtr globalStep = &moveOrders.globalPath[curGlobalStep];
 		GlobalMapDoorPtr globalDoor = &GlobalMoveMap[myVehicle->getMoveLevel()]->doors[globalStep->goalDoor];
+		// Leaving an off-map area (the strip along the map's edge), its doors
+		// are shut: GlobalMap keeps off-map areas closed and calcPath only
+		// opens the start area while it searches. That is no reason to stop
+		// here, or a unit in the strip re-planned for ever and never left
+		// (Omnitech lasko5's truck).
+		bool leavingOffMap = (globalStep->thruArea >= 0)
+			&& GlobalMoveMap[myVehicle->getMoveLevel()]->areas[globalStep->thruArea].offMap;
 		if (curGlobalStep < (numGlobalSteps - 1))
-			if (!globalDoor->open) {
+			if (!globalDoor->open && !leavingOffMap) {
 				LastMoveCalcErr = MOVEPATH_ERR_LR_DOOR_CLOSED;
 				setMoveWayPath(NULL, 0);
 				setMoveTimeOfLastStep(scenarioTime);
