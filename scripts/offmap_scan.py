@@ -159,7 +159,12 @@ def main():
         beside = os.path.join(os.path.dirname(os.path.abspath(args.mc2)), "out", "res", "libmc2res_64.so")
         args.res_lib = beside if os.path.isfile(beside) else None
     missions = args.missions or find_missions(args.game_dir)
+    # the game splits -mission at a space (Omnitech's "azure sea" loads azure.fit)
+    unlaunchable = [m for m in missions if " " in m]
+    missions = [m for m in missions if " " not in m]
     print("offmap_scan: %d mission(s) in %s" % (len(missions), args.game_dir))
+    if unlaunchable:
+        print("offmap_scan: skipped, a name with a space cannot be launched by name: %s" % ", ".join(unlaunchable))
 
     shadow = tempfile.TemporaryDirectory(prefix="offmap-game-")
     args.run_dir = shadow_game_dir(args.game_dir, args.res_lib, shadow.name)

@@ -3168,15 +3168,24 @@ long MechWarrior::calcMovePath (long selectionIndex, unsigned long moveParams) {
 
 		GlobalPathStepPtr globalStep = &moveOrders.globalPath[curGlobalStep];
 		GlobalMapDoorPtr globalDoor = &GlobalMoveMap[myVehicle->getMoveLevel()]->doors[globalStep->goalDoor];
-		// Leaving an off-map area (the strip along the map's edge), its doors
-		// are shut: GlobalMap keeps off-map areas closed and calcPath only
-		// opens the start area while it searches. That is no reason to stop
-		// here, or a unit in the strip re-planned for ever and never left
-		// (Omnitech lasko5's truck).
-		bool leavingOffMap = (globalStep->thruArea >= 0)
-			&& GlobalMoveMap[myVehicle->getMoveLevel()]->areas[globalStep->thruArea].offMap;
+		// A door is shut when an area it joins is closed. GlobalMap keeps
+		// off-map areas (the strip along the map's edge) closed, and calcPath
+		// opens one only while it searches, so a door into or out of the strip
+		// is always shut: a unit leaving it re-planned for ever and never left
+		// (Omnitech lasko5's truck). Such a door blocks only when an area it
+		// joins is closed for another reason (a gate, a wall).
+		bool doorOpen = globalDoor->open;
+		if (!doorOpen) {
+			GlobalMapPtr globalMap = GlobalMoveMap[myVehicle->getMoveLevel()];
+			doorOpen = true;
+			for (long side = 0; side < 2; side++) {
+				long area = globalDoor->area[side];
+				if ((area >= 0) && !globalMap->areas[area].open && !globalMap->areas[area].offMap)
+					doorOpen = false;
+			}
+		}
 		if (curGlobalStep < (numGlobalSteps - 1))
-			if (!globalDoor->open && !leavingOffMap) {
+			if (!doorOpen) {
 				LastMoveCalcErr = MOVEPATH_ERR_LR_DOOR_CLOSED;
 				setMoveWayPath(NULL, 0);
 				setMoveTimeOfLastStep(scenarioTime);

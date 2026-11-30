@@ -334,6 +334,7 @@ extern bool 			invulnerableON;		//Used for tutorials so mechs can take damage, b
 // out can leave an objective that needs it impossible. With
 // MC2_OFFMAP_AFTER=<seconds>, the same list again (as [OFFMAP-AFTER])
 // once that much mission time has passed: who is still there.
+static bool offMapAfterDone = false;
 static void reportOffMapUnits (const char* missionName, const char* tag = "OFFMAP")
 {
 	static const char* report = getenv("MC2_OFFMAP_REPORT");
@@ -378,9 +379,9 @@ long Mission::update (void)
 			gos_MarkGameplayStarted(missionFileName);
 			gameplayMarked = true;
 			reportOffMapUnits(missionFileName);
+			offMapAfterDone = false;	// once per mission, not per process
 		}
 		static const char* offMapAfter = getenv("MC2_OFFMAP_AFTER");
-		static bool offMapAfterDone = false;
 		if (offMapAfter && !offMapAfterDone && (scenarioTime >= (float)atof(offMapAfter)))
 		{
 			offMapAfterDone = true;
