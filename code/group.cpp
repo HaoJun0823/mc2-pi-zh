@@ -480,12 +480,20 @@ long MoverGroup::calcFormationGoals (long kind, Stuff::Vector3D goal, long numMo
 		Stuff::Vector3D slot(slotPos[slotOf[i]].x, slotPos[slotOf[i]].y, 0.0f);
 		int row, col;
 		land->worldToCell(slot, row, col);
-		if (formation::nearestFreeCell(row, col, 3, isFree)) {
+		bool found = formation::nearestFreeCell(row, col, 3, isFree);
+		if (found)
+			placed++;
+		else {
+			// no free cell near its slot: the free cell nearest its stock goal,
+			// which another unit may already have been given
+			land->worldToCell(goalList[i], row, col);
+			found = formation::nearestFreeCell(row, col, 6, isFree);
+		}
+		if (found) {
 			takenRow[numTaken] = row;
 			takenCol[numTaken] = col;
 			numTaken++;
 			land->cellToWorld(row, col, goalList[i]);
-			placed++;
 		}
 	}
 	return(placed);

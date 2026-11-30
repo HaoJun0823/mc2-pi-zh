@@ -496,6 +496,9 @@ void MissionInterfaceManager::update (void)
 
 	bForcedShot = false;
 	bAimedShot = false;
+	// no called shot label unless an aim key shows one again (also when a
+	// movie or the tutorial skips updateTarget below)
+	Appearance::setCalledShot( NULL, NULL );
 
 	if (eye && eye->inMovieMode)
 	{
@@ -1316,9 +1319,6 @@ void MissionInterfaceManager::updateVTol()
 void MissionInterfaceManager::updateTarget( bool bGui)
 {
 	
-	// no called shot label unless an aim key shows one again this frame
-	Appearance::setCalledShot( NULL, NULL );
-
 	// unset anything that isn't targeted
 	for ( int i = 0; i < MAX_ICONS; i++ )
 	{
@@ -2457,7 +2457,7 @@ int MissionInterfaceManager::aimOneArm( long location )
 }
 
 // The aim key's name (its hotkey line, "Aim at Head") over the mech it aims
-// at, for this frame: cleared again at the start of each updateTarget.
+// at, for this frame: cleared again at the start of each update.
 void MissionInterfaceManager::showCalledShot( GameObject* aimedAt, int textId )
 {
 	if ( !aimedAt || !aimedAt->getAppearance() )

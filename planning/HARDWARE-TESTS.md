@@ -287,8 +287,9 @@ The interface only rests in a headset session, so no desktop run covers it.
 - [ ] **Called shots on the left stick** (branch `formation-aim`). In a mission with a
       mech selected: click the left stick in and hold it, push it up, down, left or
       right: the pointer's dot turns yellow, and pointing at an enemy mech shows "Aim at
-      Head / Legs / Left Arm / Right Arm" above its bar; pull the trigger on it for the
-      aimed attack. The map does not pan while the stick is clicked, nor when it is let
+      Head / Legs / Left Arm / Right Arm" above its bar; give the attack order on it
+      (grip in the default left/right mouse profile, trigger in the one-button one) for
+      the aimed attack. The map does not pan while the stick is clicked, nor when it is let
       go still pushed, until it comes back to the centre. Clicked in without a push it
       is force fire (F) as before. The direction holds as the thumb eases off or rolls
       a little round, and does not flicker on a diagonal.
