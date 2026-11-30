@@ -127,7 +127,9 @@ Renderers: **GL** is a desktop GL build (`MC2_GLES=OFF`), **GLES** a GLES build
       over the labelled map; in the mission, each radio call shows the pilot's
       video in the comms window with the voice radio-filtered and in sync. The
       win's call ends before the mission does (finding 17). Note any voice that
-      sounds wrong for its character.
+      sounds wrong for its character. 2026-11-30, Quest 3, with the #201 art:
+      the voices judged great and the quality good; still to note: the
+      briefing pane, the radio video, the win's call, and the PC.
 
 - [ ] **No CD dialog when a pilot talks, Windows** (#136). With data built
       `--no-movies` (the Windows `-full` package), play `mc2_01` until the first

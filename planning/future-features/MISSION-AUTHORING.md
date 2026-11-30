@@ -258,7 +258,8 @@ it ran end to end, and say where.
 - [x] Intro and first radio call seen on screen (Linux desktop GL)
 - [x] Voice casting: one Kokoro voice per character (`media/cast.txt`,
       `media/voice.py`: local, CPU, Apache-2.0), any line replaceable by a
-      recording; levels even across lines. Not yet judged by ear
+      recording; levels even across lines. Judged by ear on the Quest 3 by
+      the user: "voices are great now" (2026-11-30)
 - [x] Radio calls show the pilot's own stock video clip (static, then the
       pilot talking, looped), not a still portrait
 - [x] A shot list with an image prompt per shot (`media/shots.txt`); a
