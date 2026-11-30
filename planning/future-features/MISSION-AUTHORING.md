@@ -253,7 +253,23 @@ context in one pass).
    is the map row, `CellY` the column. Not yet: passable regions beyond the
    known starts, a picture of each map.
 4. `mc2-mission-design` + `mc2-mission-build` + `mc2-mission-validate`, proved
-   by rebuilding the test mission from a spec.
+   by rebuilding the test mission from a spec. Builder done 2026-11-30
+   (`scripts/build_mission.py`, branch `mission-builder`): a TOML spec
+   (`campaigns/testbed/tb_01.toml`, `tb_02.toml`) of units at catalogue
+   starts, objectives (reach, destroy a building by name near a point,
+   destroy a group) with `after` chaining, guard and wave brains from
+   templates, a purchase list whose components come from a stock list that
+   sells the same mechs, and an autoplay brain. tb_01 built from its spec
+   validates, wins under autoplay and looks right in game. tb_02, on mc2_03's
+   map, validates and its chain works (depot, released reserve), and a
+   fixed-step run wins; free runs do not always, because **a reused map keeps
+   its own turrets on their stock teams** (five enemy turrets near tb_02's
+   route): mission design must count them, and a spec option to remove or
+   neutralise them is the next builder feature. Also found: ABL attack
+   orders need a building's real part id (now in the catalogue), a
+   known-passable point to walk to first, and "obliterate" for neutral
+   buildings. Not yet: `mc2-mission-design` (writing the spec), the
+   turret option, more objective kinds (escort, defend, timed).
 5. `mc2-lore` + `mc2-campaign-design`, proved by a three-mission campaign from
    one canon conflict.
 

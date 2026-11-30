@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Tests for scripts/build_mission.py on a made-up data tree and catalogue.
+
+Run: python3 -m unittest discover -s scripts/tests
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import build_mission as bm  # noqa: E402
+import validate_campaign as vc  # noqa: E402
+
+STOCK = """FITini
+
+[Cameras]
+f PositionX = 1.0
+
+[Terrain]
+f TerrainMinX = -6400.000000
+
+[Forest0]
+l Count = 3
+
+[Warriors]
+ul NumWarriors = 2
+
+[Parts]
+ul NumParts = 2
+
+[Warrior1]
+st Brain = "PBrain"
+
+[Part1]
+ul ObjectNumber = 45
+ul ControlDataType = 1
+b PlayerPart = TRUE
+c TeamID = 0
+f PositionX = 100.000000
+f PositionY = 200.000000
+st CSVFile = "Werewolf"
+
+[Warrior2]
+st Brain = "x"
+
+[Part2]
+ul ObjectNumber = 118
+ul ControlDataType = 2
+b PlayerPart = FALSE
+c TeamID = 1
+f PositionX = 900.000000
+f PositionY = 950.000000
+st CSVFile = "Harasser"
+
+[Script]
+st ScenarioScript = "stock"
+FITend
+"""
+
+PURCHASE = """FITini
+[Components]
+b AllComponents = False
+l Component0 = 7
+l Component1 = 25
+[Mechs]
+st Mech0 = "werewolf"
+FITend
+"""
+
+CATALOGUE = {'stock': {
+    'name': 'stock', 'dumped': True,
+    'starts': [{'x': 100.0, 'y': 200.0}, {'x': 900.0, 'y': 950.0}, {'x': 950.0, 'y': 900.0}],
+    'objects': [
+        {'kind': 'building', 'type': 559, 'team': 1, 'x': 500.5, 'y': 600.25, 'row': 40, 'col': 50,
+         'id': 122301, 'name': 'Hangar'},
+        {'kind': 'building', 'type': 559, 'team': -1, 'x': -3000.0, 'y': 0.0, 'row': 70, 'col': 10, 'name': 'Hangar'},
+    ]}}
+
+SPEC = """
+[mission]
+id = "t1"
+name = "Test"
+map = "stock"
+briefing = "Go."
+
+[[unit]]
+side = "player"
+unit = "Werewolf"
+at = 0
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+at = 1
+group = "guards"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "veteran"
+at = 2
+group = "wave"
+brain = "wave"
+release = "hangar"
+target = "field"
+
+[[objective]]
+id = "field"
+kind = "reach"
+area = [300, 300]
+message = "There."
+
+[[objective]]
+id = "hangar"
+kind = "destroy_building"
+building = "Hangar"
+near = [450, 650]
+after = "field"
+
+[[objective]]
+id = "wave"
+kind = "destroy_units"
+units = "wave"
+after = "hangar"
+
+[[objective]]
+id = "guards"
+kind = "destroy_units"
+units = "guards"
+secondary = true
+
+[purchase]
+mechs = ["werewolf"]
+pilots = ["PMWFlash"]
+"""
+
+
+class Tree:
+    def __init__(self, test):
+        self.dir = tempfile.TemporaryDirectory()
+        test.addCleanup(self.dir.cleanup)
+        self.root = os.path.join(self.dir.name, 'src')
+        self.put('missions/stock.fit', STOCK)
+        self.put('missions/stock.pak', 'pak')
+        self.put('missions/purchase01.fit', PURCHASE)
+        self.put('missions/warriors/pbrain.abl', 'fsm pbrain;')
+        self.put('missions/stock.abl', 'module stock;')
+        self.put('textures/stock.burnin.tga', 'tga')
+        self.data = vc.DataTree([self.root])
+
+    def put(self, rel, text):
+        path = os.path.join(self.root, *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(text)
+
+    def build(self, spec=SPEC, autoplay=False):
+        return bm.build(spec, self.data, CATALOGUE, bm.unit_table(self.data), autoplay)
+
+    def write(self, files):
+        out = os.path.join(self.dir.name, 'out')
+        for rel, text in files.items():
+            path = os.path.join(out, *rel.split('/'))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
+        with open(os.path.join(out, 'data', 'missions', 't1.pak'), 'w') as f:
+            f.write('pak')
+        return out
+
+
+class Build(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+
+    def test_the_built_mission_validates(self):
+        files, _ = self.t.build()
+        out = self.t.write(files)
+        issues = vc.check_mission(vc.DataTree([out, self.t.root]), 't1')
+        self.assertEqual([str(i) for i in issues], [])
+
+    def test_map_blocks_and_color_map(self):
+        files, _ = self.t.build()
+        fit = vc.parse_fit(files['data/missions/t1.fit'], 't1')
+        self.assertTrue(fit.has_block('Cameras') and fit.has_block('Forest0') and fit.has_block('Terrain'))
+        self.assertEqual(fit.get('ColorMap', 'ColorMapName'), 'stock')
+        self.assertFalse(fit.has_block('Script') and fit.get('Script', 'ScenarioScript') == 'stock')
+
+    def test_units_from_the_stock_table_and_the_catalogue(self):
+        files, _ = self.t.build()
+        fit = vc.parse_fit(files['data/missions/t1.fit'], 't1')
+        self.assertEqual(fit.get('Part1', 'ObjectNumber'), '45')
+        self.assertEqual(fit.get('Part1', 'ObjectProfile'), 'PM207300')
+        self.assertEqual(fit.get('Part2', 'ObjectProfile'), 'pv20500')
+        self.assertEqual(fit.get('Part3', 'PositionX'), '950.000000')
+        self.assertEqual(fit.get('Warrior3', 'Profile'), 'PMWVeteran')
+        self.assertEqual(fit.get('Warrior2', 'Brain'), 't1_guard')
+
+    def test_building_is_the_nearest_of_its_name_at_its_exact_position(self):
+        files, _ = self.t.build()
+        fit = vc.parse_fit(files['data/missions/t1.fit'], 't1')
+        self.assertEqual(fit.get('Team0Objective1Condition0', 'PositionX'), '500.500000')
+        self.assertEqual(fit.get('Team0Objective1Condition0', 'CellX'), '40')
+        self.assertEqual(fit.get('Team0Objective1Condition0', 'CellY'), '50')
+
+    def test_flags_follow_after(self):
+        files, _ = self.t.build()
+        fit = vc.parse_fit(files['data/missions/t1.fit'], 't1')
+        self.assertEqual(fit.get('Team0Objective1', 'ActivateFlagID'), 'field')
+        self.assertEqual(fit.get('Team0Objective1', 'ActivateOnFlag'), 'TRUE')
+        self.assertEqual(fit.get('Team0Objective0Action0', 'FlagID'), 'field')
+        self.assertEqual(fit.get('Team0Objective3', 'Priority'), '2')
+
+    def test_the_wave_waits_on_its_objectives_index(self):
+        files, _ = self.t.build()
+        wave = files['data/missions/warriors/t1_wave_hangar_field.abl']
+        self.assertIn('checkObjectiveStatus(1) == 1', wave)
+        self.assertIn('300.0', wave)
+
+    def test_autoplay_attacks_the_building_by_its_part_id(self):
+        # the cell formula names nothing for some buildings (mc2_03's fuel tank)
+        files, _ = self.t.build(autoplay=True)
+        auto = files['data/missions/warriors/t1_autoplay.abl']
+        self.assertIn('coreMoveTo(approach1, 0)', auto)
+        self.assertIn('approach1[0] = 900.0', auto)   # the map start nearest the building
+        self.assertIn('coreAttack(122301, TACORDER_PARAM_PURSUE + TACORDER_PARAM_OBLITERATE)', auto)
+        self.assertNotIn('getTerrainObjectPartID', auto)
+        self.assertIn('checkObjectiveStatus(2) == 1', auto)
+        fit = vc.parse_fit(files['data/missions/t1.fit'], 't1')
+        self.assertEqual(fit.get('Warrior1', 'Brain'), 't1_autoplay')
+
+    def test_purchase_components_come_from_a_stock_list(self):
+        files, _ = self.t.build()
+        self.assertIn('l Component1 = 25', files['data/missions/purchase_t1.fit'])
+
+
+class Errors(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+
+    def fails(self, old, new, words):
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC.replace(old, new, 1))
+        self.assertIn(words, str(cm.exception))
+
+    def test_unknown_unit(self):
+        self.fails('unit = "Werewolf"', 'unit = "Atlas"', 'no stock mission uses')
+
+    def test_start_out_of_range(self):
+        self.fails('at = 0', 'at = 9', 'starts 0 to 2')
+
+    def test_unknown_map(self):
+        self.fails('map = "stock"', 'map = "nowhere"', 'not in the catalogue')
+
+    def test_no_such_building(self):
+        self.fails('building = "Hangar"', 'building = "Silo"', 'no building named Silo')
+
+    def test_empty_group(self):
+        self.fails('units = "wave"', 'units = "nobody"', 'no enemy units in group nobody')
+
+    def test_after_must_be_an_objective(self):
+        self.fails('after = "field"', 'after = "nowhere"', 'not an objective')
+
+    def test_wave_release_must_be_an_objective(self):
+        self.fails('release = "hangar"', 'release = "later"', 'release later')
+
+    def test_bad_toml(self):
+        self.fails('[mission]', '[mission', 'not valid TOML')
+
+    def test_no_stock_list_sells_the_mechs(self):
+        self.fails('mechs = ["werewolf"]', 'mechs = ["atlas"]', 'no stock purchase file sells')
+
+
+if __name__ == '__main__':
+    unittest.main()

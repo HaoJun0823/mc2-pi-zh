@@ -1,0 +1,134 @@
+# tb_01, "Airfield Raid": the testbed mission as a spec for
+# scripts/build_mission.py (format: see that script's docstring).
+# Built, it is equivalent to the hand-written tb_01.mission.fit and brains.
+
+[mission]
+id = "tb_01"
+name = "Testbed: Airfield Raid"
+map = "mc2_01"                  # reuse mc2_01's map (its .pak, textures, cameras, forests)
+drop_weight = 190
+resource_points = 22000
+summary = "Testbed mission: reach the airfield, destroy the hangar, then deal with whatever comes."
+briefing = """Raid the abandoned airfield south of the hills and level the hangar the
+bandits use as a depot.
+
+Expect light resistance at the field. Command thinks a relief force is
+somewhere to the north."""
+# Design notes, not built: a three-beat raid (approach, strike, the twist of
+# the relief lance), the guards as an optional fight on the way.
+
+# Units stand at a catalogue start of the map (campaigns/maps.md: the
+# map's part starts, in order from 0), which is known-passable ground.
+
+[[unit]]
+side = "player"
+unit = "Werewolf"
+pilot = "pmwflash"
+at = 0
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = 1
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwchopper"
+at = 2
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "green"
+at = 14
+group = "guards"
+brain = "guard"                 # hold position, engage within 400 m
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "green"
+at = 17
+group = "guards"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+skill = "green"
+at = 9
+group = "relief"
+brain = "wave"                  # hold until released, then march on a point
+release = "hangar"              # ... when this objective succeeds
+target = "airfield"             # ... on this objective's area
+
+[[unit]]
+side = "enemy"
+unit = "Flea"
+skill = "green"
+at = 26
+group = "relief"
+brain = "wave"
+release = "hangar"
+target = "airfield"
+
+[[unit]]
+side = "enemy"
+unit = "Flea"
+skill = "green"
+at = 10
+group = "relief"
+brain = "wave"
+release = "hangar"
+target = "airfield"
+
+# Objectives, in order. "after" shows an objective once another succeeds
+# (a flag the builder adds); "message" and "radio" fire on success.
+
+[[objective]]
+id = "airfield"
+title = "1. Reach the Airfield"
+description = "Move any unit to the abandoned airfield."
+kind = "reach"
+area = [3136.0, -789.333]
+radius = 256
+reward = 4000
+message = "Flash: Airfield in sight, no welcome party yet. The hangar is north of the runway."
+
+[[objective]]
+id = "hangar"
+title = "2. Destroy the Hangar"
+description = "Destroy the hangar the bandits use as a depot."
+kind = "destroy_building"
+building = "Hangar"
+near = [3221, -277]             # the Hangar nearest this point (campaigns/maps.md)
+after = "airfield"
+reward = 7500
+message = "Chopper: Hangar's burning! Three Mech signatures to the north, closing fast."
+
+[[objective]]
+id = "relief"
+title = "3. Destroy the Relief Lance"
+description = "Destroy the Hunchback and the two Fleas sent to relieve the depot."
+kind = "destroy_units"
+units = "relief"
+after = "hangar"
+marker = false
+reward = 11000
+message = "Flash: That's the last of them. Depot's gone and the lance is intact."
+
+[[objective]]
+id = "guards"
+title = "Destroy the Hangar Guards"
+description = "Destroy the two hover tanks guarding the airfield."
+kind = "destroy_units"
+units = "guards"
+secondary = true
+marker = false
+reward = 3000
+
+[purchase]
+mechs = ["werewolf", "bushwacker"]
+pilots = ["PMWFlash", "PMWHacksaw", "PMWChopper"]

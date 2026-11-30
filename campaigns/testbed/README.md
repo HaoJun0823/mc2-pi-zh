@@ -5,6 +5,10 @@ content takes before skills are written for it. Step 1 of the order of work in
 `planning/future-features/MISSION-AUTHORING.md`; what it found is at the end
 of this file.
 
+tb_01 is also written as a spec, `tb_01.toml`, which `scripts/build_mission.py`
+builds into an equivalent mission; `tb_02.toml` ("Fuel Run", on mc2_03's map)
+exists only as a spec. The hand-written files below stay as the reference.
+
 ## The mission
 
 "Testbed: Airfield Raid", on mc2_01's map. A player lance (Werewolf, two

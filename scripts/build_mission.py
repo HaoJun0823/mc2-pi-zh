@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Build a playable mission from a spec (stage 5 of the campaign pipeline).
+
+A spec is a TOML file (campaigns/<campaign>/<mission>.toml; example
+campaigns/testbed/tb_01.toml):
+
+  [mission]   id, name, map (the stock mission whose map is reused),
+              briefing, summary, drop_weight, resource_points
+  [[unit]]    side ("player" | "enemy"), unit (a stock unit, e.g.
+              "Hunchback"), at (a start of the map in the catalogue, or
+              [x, y]), pilot (player) or skill ("green" | "regular" |
+              "veteran" | "elite"), group, brain ("guard" | "wave";
+              players: their own orders), release + target (wave: the
+              objective that releases it and the objective whose area it
+              marches on), rotation
+  [[objective]] id, title, description, kind ("reach" | "destroy_building"
+              | "destroy_units"), area + radius (reach), building + near
+              (destroy_building: the building of that name nearest the
+              point), units (destroy_units: a group), after (shown once that
+              objective succeeds), secondary, marker, reward, message,
+              radio (a movie for the comms window)
+  [purchase]  mechs, pilots
+
+Positions come from the map catalogue (campaigns/maps.json,
+scripts/map_catalogue.py), so units stand on known-passable ground and
+objectives name buildings and units by the exact positions the engine
+matches. Unit object numbers and profiles are looked up from how the stock
+missions use each unit. Brains come from templates; an autoplay brain
+(<id>_autoplay) that plays the primary objectives is written too, and
+--autoplay puts it on the player's units for a headless test run.
+
+Writes, laid out as a game directory: data/missions/<id>.fit, <id>.pak (the
+map's), <id>.abl, purchase_<id>.fit, warriors/<id>_*.abl. Then runs
+scripts/validate_campaign.py on the result: the exit status is its.
+
+usage: scripts/build_mission.py --spec FILE --src-data DIR --catalogue maps.json
+           --out DIR [--autoplay]
+"""
+
+import argparse
+import json
+import os
+import shutil
+import sys
+
+try:
+    import tomllib
+except ImportError:          # Python < 3.11
+    tomllib = None
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import validate_campaign as vc  # noqa: E402
+
+SKILLS = {'green': 'PMWGreen', 'regular': 'PMWRegular', 'veteran': 'PMWVeteran', 'elite': 'PMWElite'}
+# ObjectProfile by side and control data type (1 mech, 2 vehicle), as every
+# stock mission sets it
+PROFILES = {('player', 1): 'PM207300', ('enemy', 1): 'PM101100',
+            ('player', 2): 'pv20600', ('enemy', 2): 'pv20500'}
+COLORS = {'player': (-16711936, -16760832, -16760832),
+          ('enemy', 1): (-16760704, -79310, -79310),
+          ('enemy', 2): (-1944008, -2968202, -10342144)}
+MAP_BLOCKS = ('Cameras', 'Water', 'Terrain', 'Weather', 'TheSky', 'ColorMap')
+KINDS = ('reach', 'destroy_building', 'destroy_units')
+
+
+class SpecError(Exception):
+    pass
+
+
+#---------------------------------------------------------------- inputs
+def load_spec(text):
+    if tomllib is None:
+        raise SpecError('needs Python 3.11 or later (tomllib)')
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise SpecError('spec is not valid TOML: %s' % e)
+
+
+def unit_table(data):
+    """Every unit the stock missions use: CSV name (lower case) ->
+    (name, object number, control data type)."""
+    table = {}
+    for name in vc.all_missions(data):
+        fit = vc.parse_fit(data.read('missions/%s.fit' % name), name)
+        p = 1
+        while fit.has_block('Part%d' % p):
+            b = 'Part%d' % p
+            unit = fit.get(b, 'CSVFile')
+            obj, ctl = vc._int(fit.get(b, 'ObjectNumber')), vc._int(fit.get(b, 'ControlDataType'))
+            if unit and obj is not None and ctl in (1, 2):
+                table.setdefault(unit.lower(), (unit, obj, ctl))
+            p += 1
+    return table
+
+
+def map_blocks(text):
+    """The map's own blocks of a stock mission file, as written."""
+    out, keep = [], False
+    for line in text.replace('\r', '').split('\n'):
+        if line.startswith('['):
+            name = line.strip()[1:-1]
+            keep = name in MAP_BLOCKS or (name.startswith('Forest') and name[6:].isdigit())
+        if keep:
+            out.append(line)
+    return '\n'.join(out).strip() + '\n'
+
+
+def stock_components(data, mechs):
+    """The component list of the first stock purchase file that sells all
+    of mechs: a mech is only on sale when every component of its loadout
+    is listed (finding 6 in campaigns/testbed/README.md)."""
+    want = {m.lower() for m in mechs}
+    for name in data.names('missions', '.fit'):
+        if not name.startswith('purchase'):
+            continue
+        fit = vc.parse_fit(data.read('missions/%s.fit' % name), name)
+        sold = {v.lower() for k, v in fit.blocks.get('Mechs', {}).items() if k.startswith('mech')}
+        if want <= sold:
+            comps = fit.blocks.get('Components', {})
+            return name, [comps[k] for k in sorted((k for k in comps if k.startswith('component')),
+                                                   key=lambda k: int(k[9:]))]
+    raise SpecError('no stock purchase file sells all of %s' % ', '.join(sorted(want)))
+
+
+#---------------------------------------------------------------- resolving
+def _point(value, what):
+    if not (isinstance(value, list) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value)):
+        raise SpecError('%s must be [x, y]' % what)
+    return float(value[0]), float(value[1])
+
+
+def resolve(spec, catalogue, units):
+    """The spec with every reference made concrete, or SpecError."""
+    m = spec.get('mission') or {}
+    for key in ('id', 'name', 'map'):
+        if not m.get(key):
+            raise SpecError('[mission] needs %s' % key)
+    entry = catalogue.get(m['map'].lower())
+    if not entry:
+        raise SpecError('map %s is not in the catalogue' % m['map'])
+    if not entry.get('dumped'):
+        raise SpecError('map %s has no building dump in the catalogue' % m['map'])
+
+    parts = []
+    for i, u in enumerate(spec.get('unit') or []):
+        where = 'unit %d (%s)' % (i + 1, u.get('unit'))
+        side = u.get('side')
+        if side not in ('player', 'enemy'):
+            raise SpecError('%s: side must be "player" or "enemy"' % where)
+        info = units.get(str(u.get('unit', '')).lower())
+        if not info:
+            raise SpecError('%s: no stock mission uses that unit' % where)
+        at = u.get('at')
+        if isinstance(at, int):
+            if not 0 <= at < len(entry['starts']):
+                raise SpecError('%s: map %s has starts 0 to %d' % (where, m['map'], len(entry['starts']) - 1))
+            x, y = entry['starts'][at]['x'], entry['starts'][at]['y']
+        else:
+            x, y = _point(at, '%s: at' % where)
+        if side == 'player':
+            brain, pilot = 'PBrain', u.get('pilot', 'pmwflash')
+        else:
+            brain = u.get('brain', 'guard')
+            if brain not in ('guard', 'wave'):
+                raise SpecError('%s: brain must be "guard" or "wave"' % where)
+            skill = u.get('skill', 'regular')
+            if skill not in SKILLS:
+                raise SpecError('%s: skill must be one of %s' % (where, ', '.join(SKILLS)))
+            pilot = SKILLS[skill]
+        parts.append({'side': side, 'unit': info[0], 'object': info[1], 'control': info[2],
+                      'x': x, 'y': y, 'pilot': pilot, 'brain': brain,
+                      'group': u.get('group', side), 'release': u.get('release'),
+                      'target': u.get('target'), 'rotation': float(u.get('rotation', 180 if side == 'player' else 0))})
+    if not any(p['side'] == 'player' for p in parts):
+        raise SpecError('no player units')
+
+    objectives, ids = [], {}
+    for i, o in enumerate(spec.get('objective') or []):
+        oid = o.get('id') or 'objective%d' % i
+        where = 'objective %s' % oid
+        if oid in ids:
+            raise SpecError('%s: id used twice' % where)
+        kind = o.get('kind')
+        if kind not in KINDS:
+            raise SpecError('%s: kind must be one of %s' % (where, ', '.join(KINDS)))
+        ob = {'id': oid, 'index': i, 'kind': kind, 'title': o.get('title', oid),
+              'description': o.get('description', o.get('title', oid)),
+              'secondary': bool(o.get('secondary', False)), 'marker': bool(o.get('marker', True)),
+              'reward': int(o.get('reward', 0)), 'message': o.get('message'), 'radio': o.get('radio'),
+              'after': o.get('after')}
+        if kind == 'reach':
+            ob['x'], ob['y'] = _point(o.get('area'), '%s: area' % where)
+            ob['radius'] = float(o.get('radius', 256))
+        elif kind == 'destroy_building':
+            nx, ny = _point(o.get('near'), '%s: near' % where)
+            named = [b for b in entry['objects'] if b['kind'] == 'building'
+                     and b['name'].lower() == str(o.get('building', '')).lower()]
+            if not named:
+                raise SpecError('%s: map %s has no building named %s' % (where, m['map'], o.get('building')))
+            b = min(named, key=lambda b: (b['x'] - nx) ** 2 + (b['y'] - ny) ** 2)
+            ob.update({'x': b['x'], 'y': b['y'], 'row': b['row'], 'col': b['col'], 'part_id': b.get('id'),
+                       'team': b['team'] if b['team'] >= 0 else 1, 'building': b['name']})
+            # where to stand to attack it: the nearest start of the map, known
+            # passable (the building's own centre is inside its footprint)
+            near_start = min(entry['starts'], key=lambda s: (s['x'] - b['x']) ** 2 + (s['y'] - b['y']) ** 2)
+            ob['approach'] = (near_start['x'], near_start['y'])
+        else:
+            group = [p for p in parts if p['group'] == o.get('units') and p['side'] == 'enemy']
+            if not group:
+                raise SpecError('%s: no enemy units in group %s' % (where, o.get('units')))
+            ob['targets'] = group
+            ob['x'] = sum(p['x'] for p in group) / len(group)
+            ob['y'] = sum(p['y'] for p in group) / len(group)
+        ids[oid] = ob
+        objectives.append(ob)
+    for ob in objectives:
+        if ob['after'] and ob['after'] not in ids:
+            raise SpecError('objective %s: after %s, which is not an objective' % (ob['id'], ob['after']))
+    for p in parts:
+        if p['brain'] == 'wave':
+            for key in ('release', 'target'):
+                if p[key] not in ids:
+                    raise SpecError('%s %s: %s %s is not an objective' % (p['unit'], p['group'], key, p[key]))
+    return {'mission': m, 'map': entry, 'parts': parts, 'objectives': objectives,
+            'purchase': spec.get('purchase') or {}}
+
+
+#---------------------------------------------------------------- mission file
+def _f(v):
+    return '%.6f' % v
+
+
+def _str(v):
+    return '"%s"' % str(v).replace('"', "'")
+
+
+def render_fit(model, map_text):
+    m, parts, objectives = model['mission'], model['parts'], model['objectives']
+    out = ['FITini', '', map_text.strip(), '']
+    if '[ColorMap]' not in map_text:
+        out += ['[ColorMap]', 'st ColorMapName = %s' % _str(m['map']), '']
+    out += ['[Warriors]', 'ul NumWarriors = %d' % len(parts), '', '[Parts]', 'ul NumParts = %d' % len(parts), '']
+    for n, p in enumerate(parts, 1):
+        enemy = p['side'] == 'enemy'
+        out += ['[Warrior%d]' % n, 'st Profile = %s' % _str(p['pilot']),
+                'st Brain = %s' % _str(p['brain'] if not enemy else '%s_%s' % (m['id'], brain_name(p))),
+                'l NumCells = %d' % (3 if enemy else 0), 'l NumStaticVars = 0', '']
+        if enemy:
+            for c, (cell, mem, value) in enumerate(((2, 1, 150.0), (9, 0, 0.0), (28, 0, 0.0))):
+                out += ['[Warrior%dCell%d]' % (n, c), 'l Cell = %d' % cell, 'l MemType = %d' % mem,
+                        'f Value = %s' % _f(value), '']
+        colors = COLORS['player'] if not enemy else COLORS[('enemy', p['control'])]
+        out += ['[Part%d]' % n, 'ul ObjectNumber = %d' % p['object'], 'ul ControlType = 2',
+                'b PlayerPart = %s' % ('FALSE' if enemy else 'TRUE'), 'c MyIcon = 0',
+                'c TeamID = %d' % (1 if enemy else 0), 'c CommanderID = %d' % (1 if enemy else 0),
+                'ul Pilot = %d' % n, 'f PositionX = %s' % _f(p['x']), 'f PositionY = %s' % _f(p['y']),
+                'f Rotation = %s' % _f(p['rotation']), 'l Active = 1', 'l Exists = 1', 'f Damage = 0.000000',
+                'ul BaseColor = %d' % colors[0], 'ul HighlightColor1 = %d' % colors[1],
+                'ul HighlightColor2 = %d' % colors[2], 'ul SelfRepairBehavior = 1',
+                'ul ControlDataType = %d' % p['control'],
+                'st ObjectProfile = %s' % _str(PROFILES[(p['side'], p['control'])]),
+                'st CSVFile = %s' % _str(p['unit']), 'ul VariantNumber = 0', 'ul SquadNum = %d' % (n + 1),
+                'ul NumAlternatives = 0', 'ul AlternativeStartIndex = %d' % n,
+                'l[15] IndicesOfAlternatives = ' + '-1,' * 15, '']
+
+    # teams: the player's units, then each enemy group, 12 to a group block
+    out += ['[Teams]', '']
+    def mates(numbers):
+        return 'l[12] Mates = ' + ''.join('%d,' % n for n in (numbers + [0] * 12)[:12])
+    player = [n for n, p in enumerate(parts, 1) if p['side'] == 'player']
+    for g in range(0, len(player), 12):
+        out += ['[Commander0Group:%d]' % (g // 12), mates(player[g:g + 12]), '']
+    groups = []
+    for n, p in enumerate(parts, 1):
+        if p['side'] == 'enemy':
+            for grp in groups:
+                if grp[0] == p['group'] and len(grp[1]) < 12:
+                    grp[1].append(n)
+                    break
+            else:
+                groups.append((p['group'], [n]))
+    for g, (_name, numbers) in enumerate(groups):
+        out += ['[Commander1Group:%d]' % g, mates(numbers), '']
+
+    nav = [o for o in objectives if o['kind'] == 'reach' and o['marker']]
+    for k, o in enumerate(nav):
+        out += ['[NavMarker%d]' % k, 'f xPos = %s' % _f(o['x']), 'f yPos = %s' % _f(o['y']),
+                'f radius = %s' % _f(o['radius']), '']
+    out += ['[NavMarkers]', 'ul NumNavMarkers = %d' % len(nav), '',
+            '[Artillery]', 'l NumLargeStrikes = 0', 'l NumSmallStrikes = 0', 'l NumSensorStrikes = 0',
+            'l NumCameraStrikes = 0', '']
+    out += ['[MissionSettings]', 'st MissionName = %s' % _str(m['name']), 'b MissionNameUseResourceString = FALSE',
+            'st Author = %s' % _str(m.get('author', 'build_mission.py')),
+            'st Blurb = %s' % _str(m.get('briefing', '')), 'b BlurbUseResourceString = FALSE',
+            'st Blurb2 = %s' % _str(m.get('summary', '')), 'b Blurb2UseResourceString = FALSE',
+            'f TimeLimit = -1.000000', 'f DropWeightLimit = %s' % _f(m.get('drop_weight', 190)),
+            'l ResourcePoints = %d' % m.get('resource_points', 20000), 'ul IsSinglePlayer = 1',
+            'ul MaximumNumberOfTeams = 2', 'ul MaximumNumberOfPlayers = 2', 'uc scenarioTuneNum = 0',
+            'st AVIFilename = ""', 'l AdditionalCBills = 0', 'ul NumRandomRPbuildings = 0',
+            'st DownloadURL = ""', 'ul MissionType = 0']
+    for key in ('AirStrikes', 'MineLayers', 'ScoutCopters', 'SensorProbes', 'UnlimitedAmmo', 'AllTech',
+                'RepairVehicle', 'SalvageCraft', 'ResourceBuildings', 'NoVariants', 'ArtilleryPiece', 'RPsForMechs'):
+        out.append('b %sEnabledDefault = TRUE' % key)
+    out += ['', '[Objectives Version]', 'ul Version = 3', '',
+            '[Team0Objectives]', 'ul NumObjectives = %d' % len(objectives), '']
+    released = {o['after'] for o in objectives if o['after']}
+    for o in objectives:
+        out += render_objective(o, released)
+    for team in range(1, 8):
+        out += ['[Team%dObjectives]' % team, 'ul NumObjectives = 0', '']
+    for player in range(8):
+        out += ['[Player%d]' % player, 'ul DefaultTeam = %d' % (1 if player == 1 else 0), '']
+    out += ['[Music]', 'uc scenarioTuneNum = 0', '', '[Script]', 'st ScenarioScript = %s' % _str(m['id']), 'FITend', '']
+    return '\n'.join(out)
+
+
+def render_objective(o, released):
+    b = 'Team0Objective%d' % o['index']
+    conditions, actions = [], []
+    if o['kind'] == 'reach':
+        conditions.append(['ul ConditionSpecies = 18', 'st ConditionSpeciesString = "MoveAnyUnitToArea"',
+                           'f TargetCenterX = %s' % _f(o['x']), 'f TargetCenterY = %s' % _f(o['y']),
+                           'f TargetRadius = %s' % _f(o['radius'])])
+    elif o['kind'] == 'destroy_building':
+        conditions.append(['ul ConditionSpecies = 4', 'st ConditionSpeciesString = "DestroySpecificStructure"',
+                           'f PositionX = %s' % _f(o['x']), 'f PositionY = %s' % _f(o['y']),
+                           'ul CellX = %d' % o['row'], 'ul CellY = %d' % o['col'], 'ul Commander = %d' % o['team']])
+    else:
+        for p in o['targets']:
+            conditions.append(['ul ConditionSpecies = 3', 'st ConditionSpeciesString = "DestroySpecificEnemyUnit"',
+                               'f PositionX = %s' % _f(p['x']), 'f PositionY = %s' % _f(p['y']), 'ul Commander = 1'])
+    if o['id'] in released:
+        actions.append(['ul ActionSpecies = 4', 'st ActionSpeciesString = "SetBooleanFlag"',
+                        'st FlagID = %s' % _str(o['id']), 'b Value = TRUE'])
+    if o['message']:
+        actions.append(['ul ActionSpecies = 2', 'st ActionSpeciesString = "DisplayTextMessage"',
+                        'st Message = %s' % _str(o['message'])])
+    if o['radio']:
+        actions.append(['ul ActionSpecies = 0', 'st ActionSpeciesString = "PlayBIK"',
+                        'st AVIFileName = %s' % _str('data\\movies\\%s.bik' % o['radio'])])
+    out = [('[%s]' % b), 'st Title = %s' % _str(o['title']), 'b TitleUseResourceString = FALSE',
+           'st Description = %s' % _str(o['description']), 'b DescriptionUseResourceString = FALSE',
+           'ul Priority = %d' % (2 if o['secondary'] else 1), 'ul ResourcePoints = %d' % o['reward'],
+           'b PreviousPrimaryObjectiveMustBeComplete = FALSE', 'b AllPreviousPrimaryObjectivesMustBeComplete = FALSE',
+           'b DisplayMarker = %s' % ('TRUE' if o['marker'] else 'FALSE'),
+           'f MarkerX = %s' % _f(o['x']), 'f MarkerY = %s' % _f(o['y']), 'b HiddenTrigger = FALSE',
+           'b ActivateOnFlag = %s' % ('TRUE' if o['after'] else 'FALSE'),
+           'st ActivateFlagID = %s' % _str(o['after'] or '0'), 'b ResetStatusOnFlag = FALSE', 'st ResetStatusFlagID = ""',
+           'ul NumConditions = %d' % len(conditions), 'ul NumActions = %d' % len(actions),
+           'ul NumFailureConditions = 0', 'ul NumFailureActions = 0', 'st ObjectiveModel = ""', 'l ModelType = 0',
+           'l BaseColor = -1', 'l HighlightColor = -1', 'l HighlightColor2 = -1', 'ul ModelID Version = 2',
+           'l ModelID = -1', 'f ModelScale = 1.000000', '']
+    for k, c in enumerate(conditions):
+        out += ['[%sCondition%d]' % (b, k)] + c + ['']
+    for k, a in enumerate(actions):
+        out += ['[%sAction%d]' % (b, k)] + a + ['']
+    return out
+
+
+#---------------------------------------------------------------- scripts
+def brain_name(p):
+    return 'guard' if p['brain'] == 'guard' else 'wave_%s_%s' % (p['release'], p['target'])
+
+
+PILOT_EVENTS = """		processingPilotEvents = TRUE;
+		while (processingPilotEvents) do
+			pilotEventID = getNextPilotEvent(pilotEventParams);
+			if (pilotEventID == PILOT_EVENT_NONE) then
+				processingPilotEvents = FALSE;
+			else
+				switch (pilotEventID)
+					case PILOT_EVENT_TARGETED:
+						curTarget = getTarget(-1);
+						if (curStateHandle <> AttackStateHandle) then
+							if ((numFunctionalWeapons > 0) and (curTarget == 0)) then
+								coreAttack(pilotEventParams[0], TACORDER_PARAM_PURSUE);
+								setState(AttackStateHandle);
+							endif;
+						endif;
+						endcase;
+					case PILOT_EVENT_ATTACK_ORDER:
+						curTarget = getTarget(-1);
+						if (curStateHandle <> AttackStateHandle) then
+							if ((numFunctionalWeapons > 0) and (curTarget == 0)) then
+								coreAttack(pilotEventParams[0], TACORDER_PARAM_PURSUE);
+								setState(AttackStateHandle);
+							endif;
+						endif;
+						endcase;
+				endswitch;
+			endif;
+		endwhile;
+"""
+
+COMMON = """state noWeapons;
+	code
+		if (objectClass(-1) == 2) then
+			coreEject;
+		else
+			corePower(false);
+		endif;
+endstate;
+
+state attack;
+	code
+		update;
+		coreAttack(0, TACORDER_PARAM_PURSUE);
+		resetOrders(1);
+		transBack;
+endstate;
+"""
+
+UPDATE_VARS = """	var
+		boolean		processingPilotEvents;
+		integer		pilotEventID;
+		integer[20]		pilotEventParams;
+		integer		curTarget;
+		integer		curStateHandle;
+	code
+		curStateHandle = getCurrentStateHandle;
+		numFunctionalWeapons = getWeapons(weaponList, 1);
+		if (numFunctionalWeapons == 0) then
+			trans noWeapons;
+		endif;
+"""
+
+CRITERIA = 'CONTACT_CRITERIA_ENEMY + CONTACT_CRITERIA_VISUAL_OR_SENSOR + CONTACT_CRITERIA_NOT_DISABLED'
+
+
+def render_guard(name, radius=400):
+    return """// %(name)s: generated by scripts/build_mission.py. Holds its start
+// position and engages any enemy mover within %(radius)d m.
+fsm %(name)s;
+	var
+		static WorldPosition		startPosition;
+		static integer			AttackStateHandle;
+		static integer			numFunctionalWeapons;
+		static integer[20]		weaponList;
+
+function init;
+	code
+		getObjectPosition(-1, startPosition);
+		setTargetPriority(0, TARGET_PRIORITY_CURTARGET, -1, %(engage)d, %(crit)s);
+		setTargetPriority(1, TARGET_PRIORITY_MOVER, 0, %(radius)d, %(crit)s);
+		setTargetPriority(2, TARGET_PRIORITY_NONE, 0, 0, 0);
+		AttackStateHandle = getStateHandle("attack");
+endfunction;
+
+function update : integer;
+%(vars)s%(events)s		return(0);
+endfunction;
+
+%(common)s
+state start;
+	code
+		update;
+		coreGuard(startPosition, -1, AttackStateHandle);
+		resetOrders(1);
+endstate;
+
+endfsm.
+""" % {'name': name, 'radius': radius, 'engage': int(radius * 1.5), 'crit': CRITERIA,
+       'vars': UPDATE_VARS, 'events': PILOT_EVENTS, 'common': COMMON}
+
+
+def render_wave(name, release_index, release_id, tx, ty):
+    return """// %(name)s: generated by scripts/build_mission.py. Holds its start
+// position (fighting back if attacked) until objective %(index)d (%(rid)s)
+// succeeds, then marches on (%(tx).0f, %(ty).0f), engaging movers within 800 m.
+fsm %(name)s;
+	var
+		static WorldPosition		startPosition;
+		static PatrolState		attackPatrolState;
+		static PatrolPath			attackPatrolPath;
+		static boolean			released;
+		static integer			AttackStateHandle;
+		static integer			numFunctionalWeapons;
+		static integer[20]		weaponList;
+
+function init;
+	code
+		getObjectPosition(-1, startPosition);
+		setTargetPriority(0, TARGET_PRIORITY_CURTARGET, -1, 300, %(crit)s);
+		setTargetPriority(1, TARGET_PRIORITY_MOVER, 0, 0, %(crit)s);
+		setTargetPriority(2, TARGET_PRIORITY_NONE, 0, 0, 0);
+		AttackStateHandle = getStateHandle("attack");
+		released = false;
+		attackPatrolState[0] = PATROL_TYPE_LINEAR;
+		attackPatrolState[1] = 1;
+		attackPatrolState[2] = 1;
+		attackPatrolState[3] = PATROL_DIRECTION_FORWARD;
+		attackPatrolState[4] = -1;
+		attackPatrolState[5] = -1;
+		attackPatrolState[6] = %(crit)s;
+		attackPatrolPath[0, 0] = %(tx).1f;
+		attackPatrolPath[0, 1] = %(ty).1f;
+endfunction;
+
+function update : integer;
+%(vars)s		if ((not released) and (checkObjectiveStatus(%(index)d) == 1)) then
+			released = true;
+			setTargetPriority(1, TARGET_PRIORITY_MOVER, 0, 800, %(crit)s);
+			trans moveIn;
+		endif;
+%(events)s		return(0);
+endfunction;
+
+%(common)s
+state moveIn;
+	code
+		update;
+		corePatrol(attackPatrolState, attackPatrolPath, AttackStateHandle);
+		resetOrders(1);
+		trans holdTarget;
+endstate;
+
+state holdTarget;
+	var
+		worldPosition		target;
+	code
+		target[0] = %(tx).1f;
+		target[1] = %(ty).1f;
+		target[2] = 0;
+		update;
+		coreGuard(target, -1, AttackStateHandle);
+		resetOrders(1);
+endstate;
+
+state start;
+	code
+		update;
+		coreGuard(startPosition, -1, AttackStateHandle);
+		resetOrders(1);
+endstate;
+
+endfsm.
+""" % {'name': name, 'index': release_index, 'rid': release_id, 'tx': tx, 'ty': ty, 'crit': CRITERIA,
+       'vars': UPDATE_VARS, 'events': PILOT_EVENTS, 'common': COMMON}
+
+
+def render_autoplay(name, objectives):
+    """Plays the primary objectives in order: moves to an area, attacks a
+    building (by its map cell), guards where a group of units is until it
+    is destroyed. Test only."""
+    steps = [o for o in objectives if not o['secondary']]
+    states, checks, inits = [], [], []
+    for k, o in enumerate(steps):
+        nxt = 's%d' % (k + 1) if k + 1 < len(steps) else 'done'
+        inits.append('		point%d[0] = %.1f;\n		point%d[1] = %.1f;\n		point%d[2] = 0;' % (k, o['x'], k, o['y'], k))
+        if o['kind'] == 'reach':
+            # a one-point patrol with the attack state, as the wave brain
+            # marches: a plain move ignores enemies, and a lance walking
+            # home under fire without shooting back can be lost
+            inits.append('		patrolState%d[0] = PATROL_TYPE_LINEAR;\n		patrolState%d[1] = 1;\n'
+                         '		patrolState%d[2] = 1;\n		patrolState%d[3] = PATROL_DIRECTION_FORWARD;\n'
+                         '		patrolState%d[4] = -1;\n		patrolState%d[5] = -1;\n		patrolState%d[6] = %s;\n'
+                         '		patrolPath%d[0, 0] = %.1f;\n		patrolPath%d[0, 1] = %.1f;'
+                         % (k, k, k, k, k, k, k, CRITERIA, k, o['x'], k, o['y']))
+            order = ('		corePatrol(patrolState%d, patrolPath%d, AttackStateHandle);\n'
+                     '		resetOrders(1);\n		trans %s;' % (k, k, nxt))
+            checks.append('		if ((stage == %d) and (checkObjectiveStatus(%d) == 1)) then\n'
+                          '			stage = %d;\n			trans %s;\n		endif;' % (k, o['index'], k + 1, nxt))
+        elif o['kind'] == 'destroy_building':
+            # the building's part id from the catalogue's dump; the cell
+            # formula (older catalogues) names nothing for some buildings
+            target = (str(o['part_id']) if o.get('part_id') is not None
+                      else 'getTerrainObjectPartID(%d, %d)' % (o['row'], o['col']))
+            # walk to a known-passable point near it first: an attack order
+            # turns to the target but does not close in on one out of range
+            # (MechWarrior::coreAttack), and a move to the building's own
+            # centre ends at once (it is inside its footprint).
+            # Obliterate: an attack on a disabled object (a neutral building
+            # can be) otherwise counts as done at once (TacticalOrder::status)
+            ax, ay = o.get('approach') or (o['x'], o['y'])
+            inits.append('		approach%d[0] = %.1f;\n		approach%d[1] = %.1f;\n		approach%d[2] = 0;'
+                         % (k, ax, k, ay, k))
+            order = ('		coreMoveTo(approach%d, 0);\n		resetOrders(1);\n		trans s%da;' % (k, k))
+            states.append('state s%da;\n	code\n		update;\n'
+                          '		coreAttack(%s, TACORDER_PARAM_PURSUE + TACORDER_PARAM_OBLITERATE);\n'
+                          '		resetOrders(1);\n		trans %s;\nendstate;\n' % (k, target, nxt))
+            # move on as soon as the objective succeeds: a destroyed building
+            # no longer exists, so the attack order would find nothing and
+            # fall back to fighting whatever enemy is near
+            checks.append('		if ((stage == %d) and (checkObjectiveStatus(%d) == 1)) then\n'
+                          '			stage = %d;\n			trans %s;\n		endif;' % (k, o['index'], k + 1, nxt))
+        else:
+            order = '		coreGuard(point%d, -1, AttackStateHandle);\n		resetOrders(1);' % k
+            checks.append('		if ((stage == %d) and (checkObjectiveStatus(%d) == 1)) then\n'
+                          '			stage = %d;\n			trans %s;\n		endif;' % (k, o['index'], k + 1, nxt))
+        states.append('state s%d;\n	code\n		stage = %d;\n		update;\n%s\nendstate;\n' % (k, k, order))
+    last = len(steps) - 1
+    decls = ''.join('		static WorldPosition		point%d;\n' % k for k in range(len(steps)))
+    decls += ''.join('		static WorldPosition		approach%d;\n' % k
+                     for k, o in enumerate(steps) if o['kind'] == 'destroy_building')
+    decls += ''.join('		static PatrolState		patrolState%d;\n		static PatrolPath		patrolPath%d;\n' % (k, k)
+                     for k, o in enumerate(steps) if o['kind'] == 'reach')
+    return """// %(name)s: generated by scripts/build_mission.py, test only (build
+// with --autoplay): the player's units play the primary objectives.
+fsm %(name)s;
+	var
+%(decls)s		static integer			stage;
+		static integer			AttackStateHandle;
+		static integer			numFunctionalWeapons;
+		static integer[20]		weaponList;
+
+function init;
+	code
+%(inits)s
+		stage = 0;
+		setTargetPriority(0, TARGET_PRIORITY_CURTARGET, -1, 1000, %(crit)s);
+		setTargetPriority(1, TARGET_PRIORITY_MOVER, 0, 1500, %(crit)s);
+		setTargetPriority(2, TARGET_PRIORITY_NONE, 0, 0, 0);
+		AttackStateHandle = getStateHandle("attack");
+endfunction;
+
+function update : integer;
+	code
+		numFunctionalWeapons = getWeapons(weaponList, 1);
+		if (numFunctionalWeapons == 0) then
+			trans noWeapons;
+		endif;
+%(checks)s
+		return(0);
+endfunction;
+
+state noWeapons;
+	code
+		corePower(false);
+endstate;
+
+state attack;
+	code
+		update;
+		coreAttack(0, TACORDER_PARAM_PURSUE);
+		resetOrders(1);
+		transBack;
+endstate;
+
+%(states)s
+state done;
+	code
+		update;
+		coreGuard(point%(last)d, -1, AttackStateHandle);
+		resetOrders(1);
+endstate;
+
+state start;
+	code
+		trans s0;
+endstate;
+
+endfsm.
+""" % {'name': name, 'decls': decls, 'inits': '\n'.join(inits), 'crit': CRITERIA,
+       'checks': '\n'.join(checks), 'states': '\n'.join(states), 'last': max(last, 0)}
+
+
+def render_script(mid):
+    return """// %s: mission script, generated by scripts/build_mission.py. Win and
+// loss come from the objectives and the engine (all player units down).
+module %s : integer;
+	const
+		#include_ "misconst.abi"
+	var
+		static integer		ScenarioResult;
+
+function init;
+	code
+		ScenarioResult = PLAYING;
+endfunction;
+
+	code
+		return (ScenarioResult);
+endmodule.
+""" % (mid, mid)
+
+
+def render_purchase(model, data):
+    mechs = model['purchase'].get('mechs') or []
+    pilots = model['purchase'].get('pilots') or []
+    out = ['FITini', '', '[Components]', '', 'b AllComponents = False', '']
+    if mechs:
+        _source, comps = stock_components(data, mechs)
+        out += ['l Component%d = %s' % (i, c) for i, c in enumerate(comps)]
+    out += ['', '[Mechs]', '']
+    out += ['st Mech%d = %s' % (i, _str(mm)) for i, mm in enumerate(mechs)]
+    out += ['', '[Pilots]', '']
+    out += ['st Pilot%d = %s' % (i, _str(p)) for i, p in enumerate(pilots)]
+    out += ['', 'FITend', '']
+    return '\n'.join(out)
+
+
+#---------------------------------------------------------------- build
+def build(spec_text, data, catalogue, units, autoplay=False):
+    """{relative path: text} for the mission, and the model."""
+    model = resolve(load_spec(spec_text), catalogue, units)
+    m = model['mission']
+    mid = m['id']
+    stock = data.read('missions/%s.fit' % m['map'])
+    if stock is None:
+        raise SpecError('no missions/%s.fit in the source data' % m['map'])
+    files = {}
+    if autoplay:
+        for p in model['parts']:
+            if p['side'] == 'player':
+                p['brain'] = '%s_autoplay' % mid
+    files['data/missions/%s.fit' % mid] = render_fit(model, map_blocks(stock))
+    files['data/missions/%s.abl' % mid] = render_script(mid)
+    files['data/missions/purchase_%s.fit' % mid] = render_purchase(model, data)
+    ids = {o['id']: o for o in model['objectives']}
+    for p in model['parts']:
+        if p['side'] != 'enemy':
+            continue
+        name = '%s_%s' % (mid, brain_name(p))
+        path = 'data/missions/warriors/%s.abl' % name
+        if path in files:
+            continue
+        if p['brain'] == 'guard':
+            files[path] = render_guard(name)
+        else:
+            t = ids[p['target']]
+            files[path] = render_wave(name, ids[p['release']]['index'], p['release'], t['x'], t['y'])
+    files['data/missions/warriors/%s_autoplay.abl' % mid] = render_autoplay('%s_autoplay' % mid, model['objectives'])
+    return files, model
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('--spec', required=True)
+    ap.add_argument('--src-data', required=True)
+    ap.add_argument('--catalogue', required=True, help='maps.json from scripts/map_catalogue.py')
+    ap.add_argument('--out', required=True, help='game directory (or a staging one) to write into')
+    ap.add_argument('--autoplay', action='store_true', help='test only: the player units play the objectives')
+    args = ap.parse_args(argv)
+
+    data = vc.DataTree([args.src_data])
+    with open(args.catalogue) as f:
+        catalogue = {e['name'].lower(): e for e in json.load(f)}
+    with open(args.spec) as f:
+        spec_text = f.read()
+    try:
+        files, model = build(spec_text, data, catalogue, unit_table(data), args.autoplay)
+    except SpecError as e:
+        print('build_mission: %s: %s' % (args.spec, e), file=sys.stderr)
+        return 2
+    for rel, text in files.items():
+        path = os.path.join(args.out, *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', newline='\n') as f:
+            f.write(text)
+    mid, mapname = model['mission']['id'], model['mission']['map']
+    shutil.copyfile(data.path('missions/%s.pak' % mapname),
+                    os.path.join(args.out, 'data', 'missions', '%s.pak' % mid))
+    print('build_mission: %s: %d files into %s' % (mid, len(files) + 1, args.out))
+    return vc.main(['--root', args.out, '--root', args.src_data, '--mission', mid])
+
+
+if __name__ == '__main__':
+    sys.exit(main())
