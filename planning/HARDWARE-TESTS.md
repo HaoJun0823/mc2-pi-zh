@@ -288,7 +288,8 @@ The interface only rests in a headset session, so no desktop run covers it.
       armour and light vehicles take the pointer from about as far off as a medium
       mech does (a 7 m sphere at least, from 3 m). Check that ground right beside a
       small unit can still be clicked for a move a little further off, and that a unit
-      just behind another can still be picked.
+      just behind another can still be picked. The pointer's dot sits on the unit, not
+      in the air in front of it.
 - [ ] **Drag select follows the hand** (branch `formation-aim`). In a mission, sweep the
       pointer across the ground and pull the trigger as it moves, then drag: the box
       is drawn on the ground from where the pull started and the beam follows the

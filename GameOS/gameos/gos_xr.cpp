@@ -1946,11 +1946,13 @@ void pollInput()
     // pick is not clickable. A press held on the world (a drag) follows the
     // pick without it (vr_controls::worldPickUsable), and so does a pull
     // whose click hold started there: the hold began on a checked point and
-    // the click goes to it, while the hand's wobble moves the live pick
+    // the click goes to it, while the hand's wobble moves the live pick. That
+    // pull may already be a drag (moved past the hold) before the trigger is
+    // far enough down to press: a sweep started on a checked point too
     const bool alphaHere = std::fabs(g.worldX - g.worldAlphaX) < kAlphaNear
             && std::fabs(g.worldY - g.worldAlphaY) < kAlphaNear;
     const bool heldOnWorld = target == TARGET_WORLD
-            && ((g.pointerHeld && g.pressTarget == TARGET_WORLD) || g.clickHold.holding);
+            && ((g.pointerHeld && g.pressTarget == TARGET_WORLD) || g.clickHold.holding || g.clickHold.dragging);
     if(target == TARGET_WORLD
             && vr_controls::worldPickUsable(g.worldValid, alphaHere, g.worldAlpha, kInterfaceAlpha, heldOnWorld)) {
         u = g.worldX;
