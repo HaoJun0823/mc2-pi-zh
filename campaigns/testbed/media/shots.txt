@@ -1,7 +1,9 @@
 # The stills for the testbed's cutscenes, one per voice line, with an image
 # prompt for each. Make the image in any generator, save it as
-# art/<shot>.png (16:9, 1920x1080 or larger) and rerun build_media.sh; a
-# shot with no art/<shot>.png uses the stand-in from stock art.
+# art/<shot>.png (16:9; 1376x768 is plenty for the 960x540 intro) and rerun
+# build_media.sh; a shot with no art/<shot>.png uses the stand-in from stock
+# art. art/intro1-3.png were made in Google Gemini (2026-11-30) from these
+# prompts, in one chat (each later prompt began "Same style, next shot").
 #
 # Shared style, prepend to every prompt:
 #   Anime key visual, 1990s mecha OVA style, cel shading, muted military

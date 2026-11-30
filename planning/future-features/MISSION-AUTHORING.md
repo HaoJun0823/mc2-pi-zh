@@ -263,8 +263,11 @@ it ran end to end, and say where.
       pilot talking, looped), not a still portrait
 - [x] A shot list with an image prompt per shot (`media/shots.txt`); a
       shot's `art/<shot>.png` replaces its stand-in (checked with a test image)
-- [ ] Real art: the prompted stills made (by the user, in an image
-      service; no GPU here), with consistent characters across shots
+- [x] Real art: the testbed intro's three stills made from their prompts
+      in Gemini (one chat, so the style holds), driven through the browser
+      (2026-11-30); the intro uses them
+- [ ] Consistent characters across shots (pilots, recurring mechs), and
+      art for briefings and portraits
 - [ ] Image list and prompts written by mission design (stage 4); the
       testbed's are by hand
 - [ ] Briefing pane seen on screen; sound checked by ear on PC and Quest
