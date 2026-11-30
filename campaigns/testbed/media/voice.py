@@ -37,6 +37,17 @@ def table(path, fields):
     return rows
 
 
+def read_cast(path):
+    """speaker -> (voice, speed)"""
+    cast = {}
+    for name, voice, speed in table(path, 3):
+        try:
+            cast[name] = (voice, float(speed))
+        except ValueError:
+            sys.exit('%s: %s: speed %r is not a number' % (path, name, speed))
+    return cast
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--kokoro', default=os.path.expanduser('~/kokoro'),
@@ -44,11 +55,14 @@ def main():
     ap.add_argument('--only', nargs='*', help='line ids to speak (default: all)')
     args = ap.parse_args()
 
-    cast = {name: (voice, float(speed)) for name, voice, speed in table(os.path.join(HERE, 'cast.txt'), 3)}
+    cast = read_cast(os.path.join(HERE, 'cast.txt'))
     lines = table(os.path.join(HERE, 'lines.txt'), 3)
     for lid, speaker, _ in lines:
         if speaker not in cast:
             sys.exit('lines.txt: %s: no %s in cast.txt' % (lid, speaker))
+    unknown = set(args.only or ()) - {lid for lid, _, _ in lines}
+    if unknown:
+        sys.exit('--only: no line %s in lines.txt' % ', '.join(sorted(unknown)))
 
     import soundfile
     from kokoro_onnx import Kokoro

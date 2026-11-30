@@ -156,13 +156,17 @@ a recording in as `media/voice/<id>.wav`. To add art: make the image from its
 prompt in `media/shots.txt`, save it as `media/art/<shot>.png`. Then
 `install.sh --media`.
 
-Seen working on Linux desktop GL (Xvfb captures and an in-game screenshot):
-the intro plays full screen with its captions, and the first radio call plays
-in the comms window as the airfield objective completes. The briefing in
-mission selection was not caught on screen (the UI walk moves on too fast);
-the code path is the stock one (`MissionSelectionScreen::begin`). Sound not
-heard: the headless runs have no audio device. Pushed to a Quest 3, not yet
-watched there.
+Seen working on Linux desktop GL (Xvfb captures and in-game screenshots):
+with the first version (Windows voices, 640x360 intro), the intro played
+full screen with its captions; with this version (Kokoro, pilot video), the
+first radio call plays in the comms window as the airfield objective
+completes, and the 960x540 intro was checked only as frames from the file.
+The briefing in mission selection was not caught on screen (the UI walk
+moves on too fast); the code path is the stock one
+(`MissionSelectionScreen::begin`). Sound not heard: the headless runs have
+no audio device. The first version was pushed to a Quest 3, not yet watched
+there; this version is not on the Quest. Checks for a person:
+`planning/HARDWARE-TESTS.md`.
 
 What it found:
 
@@ -180,7 +184,8 @@ What it found:
     captions are drawn by ImageMagick and laid over; this install's
     ImageMagick policy also refuses `label:@file`.
 17. **The win's radio call may be cut short**: the mission ends about 5 s
-    after its last objective, and the call is 8 s.
+    after its last objective. The call was 8 s with the Windows voices and
+    is about 5 s with Kokoro, so it may now just fit; not checked by ear.
 18. **A loose `data/campaign/campaign.fit` is listed twice** in the New
     Campaign dialog (the disk scan and the built-in default both add it).
     Installed under another name (`testbed.fit`, as on the Quest) it is listed

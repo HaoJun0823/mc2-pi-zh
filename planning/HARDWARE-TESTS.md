@@ -120,6 +120,14 @@ Renderers: **GL** is a desktop GL build (`MC2_GLES=OFF`), **GLES** a GLES build
       chat area at the right moments, the relief lance only comes once the
       hangar falls, and it feels like a mission rather than a test. Only an
       autoplay run has finished it so far.
+- [ ] **Watch and hear the testbed's media** (`media-spike`, #195). Install with
+      `--campaign --media` on the PC, and on the Quest. New Campaign: the intro
+      plays full screen with the narrator (Narrator, Command, Flash and Chopper
+      are four different voices); mission selection's pane plays the briefing
+      over the labelled map; in the mission, each radio call shows the pilot's
+      video in the comms window with the voice radio-filtered and in sync. The
+      win's call ends before the mission does (finding 17). Note any voice that
+      sounds wrong for its character.
 
 - [ ] **No CD dialog when a pilot talks, Windows** (#136). With data built
       `--no-movies` (the Windows `-full` package), play `mc2_01` until the first
