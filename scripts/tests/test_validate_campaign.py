@@ -4,6 +4,8 @@
 Run: python3 -m unittest discover -s scripts/tests
 """
 
+import contextlib
+import io
 import os
 import struct
 import sys
@@ -200,6 +202,23 @@ class Parse(unittest.TestCase):
         fit = vc.parse_fit('FITini\n[A]\nl X = 1\nFitEnd\n', 'a.fit')
         self.assertEqual(fit.errors, [])
 
+    def test_a_string_line_starting_a_block_is_an_error(self):
+        # FitIniFile starts a block at any line whose first character is '['
+        fit = vc.parse_fit('FITini\n[A]\nst Blurb = "one\n[two] three"\nFITend\n', 'a.fit')
+        self.assertTrue(any('[' in m and 'block' in m for _l, m in fit.errors), fit.errors)
+
+    def test_indented_lines_are_not_read(self):
+        # the engine reads blocks and keys from the first character of a line
+        fit = vc.parse_fit('FITini\n[A]\n  l X = 1\nl Y = 2\nFITend\n', 'a.fit')
+        self.assertIsNone(fit.get('A', 'X'))
+        self.assertEqual(fit.get('A', 'Y'), '2')
+        self.assertEqual([line for line, _t in fit.indented], [3])
+
+    def test_keys_any_case_with_their_type(self):
+        fit = vc.parse_fit('FITini\n[A]\nst brain = "x"\nl NumParts = 3\nFITend\n', 'a.fit')
+        self.assertEqual(fit.get('A', 'Brain'), 'x')
+        self.assertEqual(fit.type_of('A', 'numparts'), 'l')
+
     def test_comment_lines_are_recorded(self):
         fit = vc.parse_fit('FITini\n// see [Cameras]\n[A]\nl X = 1\nFITend\n', 'a.fit')
         self.assertEqual(fit.comments, [(2, '// see [Cameras]')])
@@ -250,6 +269,23 @@ class Mission(unittest.TestCase):
     def test_part_count_must_match_the_blocks(self):
         issues = self.check(MISSION.replace('ul NumParts = 2', 'ul NumParts = 3'))
         self.assertIn('NumParts', messages(errors(issues)))
+
+    def test_blocks_past_the_count_are_only_a_warning(self):
+        # the engine reads the first NumParts parts and ignores the rest
+        issues = self.check(MISSION.replace('ul NumParts = 2', 'ul NumParts = 1')
+                                   .replace('[Team0Objective0Condition0]\nul ConditionSpecies = 3',
+                                            '[Team0Objective0Condition0]\nul ConditionSpecies = 1'))
+        self.assertEqual(errors(issues), [], messages(issues))
+        self.assertIn('NumParts', messages(warnings(issues)))
+
+    def test_a_count_with_the_wrong_type_is_not_read(self):
+        # mission.cpp reads NumParts with readIdULong, which looks for "ul NumParts"
+        issues = self.check(MISSION.replace('ul NumParts = 2', 'l NumParts = 2'))
+        self.assertIn('"ul NumParts"', messages(errors(issues)))
+
+    def test_an_indented_key_is_an_error(self):
+        issues = self.check(MISSION.replace('ul NumParts = 2', '  ul NumParts = 2'))
+        self.assertIn('indented', messages(errors(issues)))
 
     def test_cell_count_must_match_the_blocks(self):
         issues = self.check(MISSION.replace('l NumCells = 1', 'l NumCells = 3'))
@@ -340,9 +376,11 @@ class Mission(unittest.TestCase):
             t.put('movies/call1.mp4', 'mp4')
         self.assertEqual(warnings(self.check(edit=edit)), [])
 
-    def test_a_comment_naming_a_block_is_a_warning(self):
+    def test_comments_are_harmless(self):
+        # the engine finds blocks and keys only at the start of a line, so a
+        # comment can never be read as either
         issues = self.check(MISSION.replace('FITini\n', 'FITini\n// copied from [Cameras]\n', 1))
-        self.assertIn('[Cameras]', messages(warnings(issues)))
+        self.assertEqual(errors(issues) + warnings(issues), [], messages(issues))
 
     def test_parse_errors_are_errors(self):
         issues = self.check(MISSION.replace('st MissionName = "Test"', 'st MissionName = "Test'))
@@ -392,12 +430,22 @@ class Campaign(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
+    def run_main(self, args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return vc.main(args), out.getvalue()
+
     def test_exit_status(self):
         t = Tree(self).standard()
-        self.assertEqual(vc.main(['--root', t.root, '--mission', 'm1', '-q']), 0)
-        self.assertEqual(vc.main(['--root', t.root, '--mission', 'nope', '-q']), 1)
-        self.assertEqual(vc.main(['--root', t.root, '--campaign',
-                                  os.path.join(t.root, 'campaign', 'campaign.fit'), '-q']), 0)
+        self.assertEqual(self.run_main(['--root', t.root, '--mission', 'm1', '-q'])[0], 0)
+        self.assertEqual(self.run_main(['--root', t.root, '--mission', 'nope', '-q'])[0], 1)
+        self.assertEqual(self.run_main(['--root', t.root, '--campaign',
+                                        os.path.join(t.root, 'campaign', 'campaign.fit'), '-q'])[0], 0)
+
+    def test_a_missing_root_is_reported(self):
+        status, out = self.run_main(['--root', '/no/such/dir', '--mission', 'm1'])
+        self.assertEqual(status, 2)
+        self.assertIn('/no/such/dir', out)
 
 
 if __name__ == '__main__':

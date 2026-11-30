@@ -198,8 +198,10 @@ The validator (`scripts/validate_campaign.py`, unit tested):
   objective condition's `PositionX`/`PositionY` equals a part's start
   position or a building's position exactly (that is how the engine finds
   them; an unmatched building leaves a null for `Status()`); every flag that
-  activates an objective is set somewhere; no comment lines (the FIT reader
-  has none, and finds block names in them); a reused map's textures are
+  activates an objective is set somewhere; every line is read as the engine
+  reads it (blocks and keys only from the first character, keys with the type
+  prefix the code reads them with, no string line starting with `[`;
+  comments are harmless); a reused map's textures are
   found: `[ColorMap] ColorMapName` (or else the `.pak`'s name) has a
   `textures/<name>.tga`, `.burnin.tga` or `.burnin.jpg`. Without it the
   terrain draws pink and nothing in the log or any run says so.

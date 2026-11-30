@@ -52,29 +52,40 @@ FST_ENTRY = struct.Struct('<IIII250s')     # offset, size, realSize, hash, name
 
 #---------------------------------------------------------------- FIT files
 class Fit:
-    """A parsed FIT file: blocks of key = value, in file order."""
+    """A parsed FIT file: blocks of key = value, in file order. Keys are kept
+    in lower case (the engine matches them ignoring case) with their type
+    prefix (it matches only the prefix the code reads them with)."""
 
     def __init__(self, name):
         self.name = name
-        self.blocks = {}        # block name -> {key: value}, values as text
+        self.blocks = {}        # block name -> {key (lower case): value}, values as text
+        self.types = {}         # block name -> {key (lower case): type prefix}
         self.order = []
         self.errors = []        # (line, message)
         self.comments = []      # (line, text)
+        self.indented = []      # (line, text): not read by the engine
+        self.spelling = {}      # key (lower case) -> as written
 
     def has_block(self, block):
         return block in self.blocks
 
     def get(self, block, key, default=None):
-        return self.blocks.get(block, {}).get(key, default)
+        return self.blocks.get(block, {}).get(key.lower(), default)
+
+    def type_of(self, block, key):
+        return self.types.get(block, {}).get(key.lower())
 
 
 LINE = re.compile(r'^([A-Za-z]+)(\[\d+\])?\s+(.+?)\s*=\s*(.*)$')
 
 
 def parse_fit(text, name):
-    """Parse FIT text as FitIniFile reads it: [Block] headers, then
-    '<type> <key> = <value>' lines. A string may run over several lines to
-    its closing quote; '//' starts a comment outside strings."""
+    """Parse FIT text as FitIniFile reads it. A block starts at a line whose
+    first character is '[' (findNextBlockStart); a key is a line that starts
+    with '<type> <key>' followed by '=' (readIdLong and friends). Neither is
+    found anywhere else, so comment lines are harmless and indented lines are
+    not read. A string may run over several lines to its closing quote, but a
+    line in it that starts with '[' is read by the engine as a new block."""
     fit = Fit(name)
     block = None
     lines = text.replace('\r', '').split('\n')
@@ -88,10 +99,17 @@ def parse_fit(text, name):
         if line.startswith('//'):
             fit.comments.append((i, line))
             continue
-        if line.startswith('[') and line.endswith(']'):
+        if raw[0].isspace():
+            fit.indented.append((i, line))
+            continue
+        if line.startswith('['):
+            if not line.endswith(']'):
+                fit.errors.append((i, 'block name "%s" has no closing ]' % line[:60]))
+                continue
             block = line[1:-1]
             if block not in fit.blocks:
                 fit.blocks[block] = {}
+                fit.types[block] = {}
                 fit.order.append(block)
             continue
         m = LINE.match(line)
@@ -110,14 +128,19 @@ def parse_fit(text, name):
                     fit.errors.append((start, 'string %s has no closing quote' % key))
                     value = None
                     break
-                value += '\n' + lines[i].rstrip('\r')
+                if lines[i].startswith('['):
+                    fit.errors.append((i + 1, 'string %s goes on to a line that starts with "[", '
+                                              'which the engine reads as a new block' % key))
+                value += '\n' + lines[i]
                 i += 1
             if value is None:
                 continue
             value = value[:value.index('"')]
         else:
             value = value.split('//', 1)[0].strip()
-        fit.blocks[block][key] = value
+        fit.blocks[block][key.lower()] = value
+        fit.types[block][key.lower()] = kind
+        fit.spelling[key.lower()] = key
     return fit
 
 
@@ -242,6 +265,44 @@ def _movie_exists(data, name):
 
 
 #---------------------------------------------------------------- missions
+# The type prefix the engine reads each key with (readIdULong looks for
+# "ul Key", readIdLong for "l Key", ...): with another prefix it is not read.
+# Objective counts are left out: sReadIdWholeNum tries several types.
+KEY_TYPES = {
+    'numwarriors': 'ul', 'numparts': 'ul',                  # code/mission.cpp
+    'numcells': 'l',                                        # code/warrior.cpp
+    'groupcount': 'l', 'missioncount': 'l', 'numbertocomplete': 'l',  # logisticsmissioninfo.cpp
+    'brain': 'st', 'scenarioscript': 'st', 'filename': 'st', 'purchasefile': 'st',
+    'operationfile': 'st', 'colormapname': 'st',
+}
+
+
+def _check_fit(fit, err):
+    """What parse_fit found that the engine reads differently: syntax
+    errors, indented lines it skips, keys with a type prefix it does not
+    read them with."""
+    for line, msg in fit.errors:
+        err('line %d: %s' % (line, msg))
+    for line, text in fit.indented:
+        err('line %d: indented, so the engine does not read it ("%s")' % (line, text[:50]))
+    for block in fit.order:
+        for key, kind in fit.types[block].items():
+            want = KEY_TYPES.get(key)
+            if want and kind != want:
+                name = fit.spelling.get(key, key)
+                err('[%s] "%s %s": the engine reads it as "%s %s", so it is not read'
+                    % (block, kind, name, want, name))
+
+
+def _check_count(what, declared, found, blocks, err, warn):
+    """The engine reads the first <declared> blocks: fewer is an error, more
+    are ignored (a warning)."""
+    if found < declared:
+        err('%s = %d but there are only %d %s' % (what, declared, found, blocks))
+    elif found > declared:
+        warn('%s = %d but there are %d %s; the engine ignores the rest' % (what, declared, found, blocks))
+
+
 def _count_blocks(fit, fmt, start=0):
     n = start
     while fit.has_block(fmt % n):
@@ -266,10 +327,7 @@ def check_mission(data, name):
     fit = parse_fit(text, where)
     for line, msg in fit.errors:
         err('line %d: %s' % (line, msg))
-    for line, comment in fit.comments:
-        if re.search(r'\[[^\]]+\]', comment):
-            warn('line %d: a comment that names a block ("%s"): the FIT reader has no '
-                 'comments and can find it instead of the block' % (line, comment[:50]))
+    _check_fit(fit, err)
 
     # map and script
     if not data.exists('missions/%s.pak' % name):
@@ -284,23 +342,20 @@ def check_mission(data, name):
     # warriors and parts
     num_warriors = _int(fit.get('Warriors', 'NumWarriors'), 0)
     found = _count_blocks(fit, 'Warrior%d', 1)
-    if found != num_warriors:
-        err('NumWarriors = %d but there are %d [WarriorN] blocks' % (num_warriors, found))
-    for w in range(1, found + 1):
+    _check_count('NumWarriors', num_warriors, found, '[WarriorN] blocks', err, warn)
+    for w in range(1, min(found, num_warriors) + 1):
         block = 'Warrior%d' % w
         brain = fit.get(block, 'Brain')
         if brain and not data.exists('missions/warriors/' + _ext(brain, '.abl')):
             err('[%s] brain %s: no missions/warriors/%s' % (block, brain, _ext(brain, '.abl').lower()))
         cells = _int(fit.get(block, 'NumCells'), 0)
         have = _count_blocks(fit, block + 'Cell%d')
-        if cells != have:
-            err('[%s] NumCells = %d but there are %d cell blocks' % (block, cells, have))
+        _check_count('[%s] NumCells' % block, cells, have, 'cell blocks', err, warn)
     num_parts = _int(fit.get('Parts', 'NumParts'), 0)
     found = _count_blocks(fit, 'Part%d', 1)
-    if found != num_parts:
-        err('NumParts = %d but there are %d [PartN] blocks' % (num_parts, found))
+    _check_count('NumParts', num_parts, found, '[PartN] blocks', err, warn)
     starts = []
-    for p in range(1, found + 1):
+    for p in range(1, min(found, num_parts) + 1):
         block = 'Part%d' % p
         pilot = _int(fit.get(block, 'Pilot'))
         if pilot is not None and not 1 <= pilot <= num_warriors:
@@ -318,9 +373,8 @@ def check_mission(data, name):
             continue
         num = _int(fit.get(tblock, 'NumObjectives'), 0)
         found = _count_blocks(fit, 'Team%dObjective%%d' % team)
-        if found != num:
-            err('[%s] NumObjectives = %d but there are %d objective blocks' % (tblock, num, found))
-        for o in range(found):
+        _check_count('[%s] NumObjectives' % tblock, num, found, 'objective blocks', err, warn)
+        for o in range(min(found, num)):
             ob = 'Team%dObjective%d' % (team, o)
             if _bool(fit.get(ob, 'ActivateOnFlag')):
                 flag = fit.get(ob, 'ActivateFlagID')
@@ -371,7 +425,8 @@ def _check_color_map(data, name, color_name, err, warn):
                 'Add [ColorMap] ColorMapName = "%s"' % (color, name, twin, twin, twin))
             return
     warn('no ground textures textures/%s.tga, .burnin.tga or .burnin.jpg: right only for '
-         'an old map with per-tile textures; otherwise the terrain draws pink' % color)
+         'an old map with per-tile textures; otherwise the terrain draws pink (a reused map is '
+         'recognised only when the source data, loose .pak files, is one of the roots)' % color)
 
 
 def _same_map(data, name):
@@ -444,8 +499,7 @@ def check_campaign(data, path, missions_seen=None):
     except OSError as e:
         err('cannot read: %s' % e)
         return issues
-    for line, msg in fit.errors:
-        err('line %d: %s' % (line, msg))
+    _check_fit(fit, err)
 
     def video(block, key):
         name = fit.get(block, key)
@@ -455,15 +509,15 @@ def check_campaign(data, path, missions_seen=None):
     video('Campaign', 'FinalVideo')
     groups = _int(fit.get('Campaign', 'GroupCount'), 0)
     found = _count_blocks(fit, 'Group%d')
-    if found != groups:
-        err('GroupCount = %d but there are %d [GroupN] blocks' % (groups, found))
+    _check_count('GroupCount', groups, found, '[GroupN] blocks', err, warn)
+    found = min(found, groups)
     missions = []
     for g in range(found):
         gb = 'Group%d' % g
         count = _int(fit.get(gb, 'MissionCount'), 0)
         have = _count_blocks(fit, gb + 'Mission%d')
-        if have != count:
-            err('[%s] MissionCount = %d but there are %d mission blocks' % (gb, count, have))
+        _check_count('[%s] MissionCount' % gb, count, have, 'mission blocks', err, warn)
+        have = min(have, count)
         need = _int(fit.get(gb, 'NumberToComplete'), 0)
         if need > have:
             err('[%s] NumberToComplete = %d but the group has %d missions' % (gb, need, have))
@@ -516,6 +570,10 @@ def main(argv=None):
     ap.add_argument('-q', '--quiet', action='store_true', help='only the summary line')
     args = ap.parse_args(argv)
 
+    missing = [r for r in args.root if not os.path.isdir(r)]
+    if missing:
+        print('validate_campaign: no such directory: %s' % ', '.join(missing), file=sys.stderr)
+        return 2
     data = DataTree(args.root)
     issues, seen = [], set()
     for path in args.campaign:

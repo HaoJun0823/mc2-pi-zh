@@ -66,9 +66,15 @@ relief lance 101.0 s, won.
 
 1. **Unit brains go in `data/missions/warriors/`**: `system.cfg` sets
    `warriorPath` there (the default in `paths.cpp` is `profiles/`).
-2. **No comments in a FIT file.** The reader searches the raw text for
-   `[block]` and key names, so a note that names a block can be found
-   instead of the block. `install.sh` strips `//` lines.
+2. **What the FIT reader really reads** (corrected 2026-11-30, from
+   `mclib/inifile.cpp`): a block starts only at a line whose first character
+   is `[`, and a key only at a line that starts with its type and name
+   (`ul NumParts`, matched ignoring case, and only with the type the code
+   reads it as). So `//` comment lines are harmless (the first note here said
+   otherwise), but an indented line is not read, a key with the wrong type
+   prefix is not read, and a line inside a multi-line string that starts with
+   `[` ends the string and starts a block. `scripts/validate_campaign.py`
+   checks all three. `install.sh` still strips `//` lines.
 3. **A map is reused by copying its `.pak`** under the new mission's name (it
    is found by name; 171 KB here). The map's own blocks are `[Cameras]`,
    `[Water]`, `[Terrain]`, `[ForestN]`, `[Weather]`, `[TheSky]` and
