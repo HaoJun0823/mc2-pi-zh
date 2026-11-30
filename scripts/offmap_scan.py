@@ -30,9 +30,9 @@ import subprocess
 import sys
 import tempfile
 
-UNIT_RE = re.compile(r"^\[OFFMAP\] (\S+): (.*), (enemy|ally|player) \(team (-?\d+), commander (-?\d+)\), "
-                     r"starts off the map at (-?\d+) (-?\d+) \(cell (\d+),(\d+)\)")
-COUNT_RE = re.compile(r"^\[OFFMAP\] (\S+): (\d+) unit\(s\) start off the map")
+UNIT_RE = re.compile(r"^\[(OFFMAP|OFFMAP-AFTER)\] (.+?): (.*), (enemy|ally|player) \(team (-?\d+), "
+                     r"commander (-?\d+)\), starts off the map at (-?\d+) (-?\d+) \(cell (\d+),(\d+)\)")
+COUNT_RE = re.compile(r"^\[(OFFMAP|OFFMAP-AFTER)\] (.+?): (\d+) unit\(s\) start off the map")
 
 
 FST_VERSIONS = (0xCADDECAF, 0xFADDECAF)    # mclib/ffile.h, as scripts/fst_manifest.py
@@ -101,6 +101,8 @@ def scan(mission, args):
             "MC2_STOP_EXITS": "1",
             "MC2_OFFMAP_REPORT": "1",
         })
+        if args.after:
+            env["MC2_OFFMAP_AFTER"] = str(args.after)
         env.pop("WAYLAND_DISPLAY", None)
         cmd = ["xvfb-run", "-a", "-s", "-screen 0 800x600x24",
                os.path.abspath(args.mc2), "-mission", mission, "-autoexit", str(args.frames)]
@@ -111,24 +113,29 @@ def scan(mission, args):
             return mission, "timeout", [], ""
         out = run.stdout.decode("latin-1", "replace")
     units = []
-    counted = False
+    counted = set()
     for line in out.splitlines():
         m = UNIT_RE.match(line)
         if m:
             units.append({
-                "name": m.group(2), "side": m.group(3), "team": int(m.group(4)),
-                "commander": int(m.group(5)), "x": int(m.group(6)), "y": int(m.group(7)),
-                "row": int(m.group(8)), "col": int(m.group(9)),
+                "after": m.group(1) == "OFFMAP-AFTER",
+                "name": m.group(3), "side": m.group(4), "team": int(m.group(5)),
+                "commander": int(m.group(6)), "x": int(m.group(7)), "y": int(m.group(8)),
+                "row": int(m.group(9)), "col": int(m.group(10)),
             })
-        elif COUNT_RE.match(line):
-            counted = True
-    if counted:
-        status = "ok"
-    elif run.returncode != 0:
-        status = "failed (exit %d)" % run.returncode
+            continue
+        m = COUNT_RE.match(line)
+        if m:
+            counted.add(m.group(1))
+    if "OFFMAP" not in counted:
+        status = "failed (exit %d)" % run.returncode if run.returncode != 0 else "no report"
+    elif args.after and "OFFMAP-AFTER" not in counted:
+        status = "ended before %d s" % args.after
     else:
-        status = "no report"
-    return mission, status, units, "\n".join(out.splitlines()[-5:])
+        status = "ok"
+    # why it failed: its STOP or fatal lines, else the end of the log
+    reasons = [line for line in out.splitlines() if "STOP" in line or "FATAL" in line]
+    return mission, status, units, "\n".join(reasons[:3] or out.splitlines()[-5:])
 
 
 def main():
@@ -141,6 +148,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=300, help="seconds per mission (default 300)")
     parser.add_argument("--res-lib", help="the resource library to run with (default: out/res/libmc2res_64.so "
                                               "beside --mc2, else the game folder's own)")
+    parser.add_argument("--after", type=int, help="also list who is still off the map after this many "
+                                                 "seconds of mission time (give --frames enough to get there)")
     parser.add_argument("--csv", help="write one row per off-map unit here")
     args = parser.parse_args()
 
@@ -159,8 +168,14 @@ def main():
         for mission, status, units, tail in pool.map(lambda m: scan(m, args), missions):
             results.append((mission, status, units))
             note = "" if status == "ok" else "  <- " + status
-            print("%-28s %3d off-map unit(s)%s" % (mission, len(units), note))
-            for u in units:
+            start = [u for u in units if not u["after"]]
+            still = [u for u in units if u["after"]]
+            if args.after:
+                print("%-28s %3d off-map unit(s), %d still there after %d s%s"
+                      % (mission, len(start), len(still), args.after, note))
+            else:
+                print("%-28s %3d off-map unit(s)%s" % (mission, len(start), note))
+            for u in (still if args.after else start):
                 print("    %-24s %-6s team %d cmdr %d at %d %d" % (u["name"], u["side"], u["team"],
                                                                   u["commander"], u["x"], u["y"]))
             if status != "ok" and tail:
@@ -170,15 +185,15 @@ def main():
     if args.csv:
         with open(args.csv, "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["mission", "status", "unit", "side", "team", "commander", "x", "y", "row", "col"])
+            w.writerow(["mission", "status", "when", "unit", "side", "team", "commander", "x", "y", "row", "col"])
             for mission, status, units in results:
                 if not units:
-                    w.writerow([mission, status, "", "", "", "", "", "", "", ""])
+                    w.writerow([mission, status, "", "", "", "", "", "", "", "", ""])
                 for u in units:
-                    w.writerow([mission, status, u["name"], u["side"], u["team"], u["commander"],
-                                u["x"], u["y"], u["row"], u["col"]])
+                    w.writerow([mission, status, "after" if u["after"] else "start", u["name"], u["side"],
+                                u["team"], u["commander"], u["x"], u["y"], u["row"], u["col"]])
 
-    with_units = [r for r in results if r[2]]
+    with_units = [r for r in results if any(not u["after"] for u in r[2])]
     failed = [r for r in results if r[1] != "ok"]
     print("offmap_scan: %d of %d mission(s) start units off the map; %d did not report"
           % (len(with_units), len(results), len(failed)))
