@@ -267,8 +267,12 @@ it ran end to end, and say where.
 - [x] Real art: the testbed intro's three stills made from their prompts
       in Gemini (one chat, so the style holds), driven through the browser
       (2026-11-30); the intro uses them
-- [ ] Consistent characters across shots (pilots, recurring mechs), and
-      art for briefings and portraits
+- [x] Consistent characters and mechs: a look per subject (`media/looks.txt`)
+      and a reference sheet per subject (`media/art/ref/`: Flash, Chopper,
+      Hacksaw, Werewolf, Bushwacker); intro3 remade in a new chat with the
+      mech sheets attached holds both designs. Asking the old chat to "use
+      the sheets above" mixed them up (2026-11-30)
+- [ ] Pilots in a shot from their sheets; art for briefings and portraits
 - [ ] Image list and prompts written by mission design (stage 4); the
       testbed's are by hand
 - [ ] Briefing pane seen on screen; sound checked by ear on PC and Quest
