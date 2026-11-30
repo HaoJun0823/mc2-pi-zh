@@ -93,6 +93,20 @@ Renderers: **GL** is a desktop GL build (`MC2_GLES=OFF`), **GLES** a GLES build
 
 ## In the game (any PC with a display)
 
+- [ ] **Move in formation** (branch `formation-aim`, GL). Select a lance standing in
+      some shape, press the "fire from current position" button (or hold C) and click
+      the ground: the cursor is the move cursor, and each unit walks to its own place
+      around the click, the shape kept and not turned. A unit far from the rest comes
+      in to 20 cells of the centre. C over an enemy still attacks without moving, and
+      F (force fire) still fires at the ground.
+- [ ] **Called shots and their label** (branch `formation-aim`, GL). Select a mech with
+      a direct-fire weapon, hold keypad 8, 2, 5, 4 or 6 over an enemy mech: "Aim at
+      Head / Legs / Arms / Left Arm / Right Arm" shows in yellow above its health bar,
+      and goes when the key is let go; a click gives the aimed attack (the hit
+      location in `mc2.log` debug lines, or watch that part's damage). No label over a
+      vehicle or with only missiles selected (the cursor says no). Options' hot keys
+      and F1 list the two new arm keys.
+
 - [ ] **Mouse wheel on lists** (branch `ui-wheel-scroll`, GL): the wheel over a list
       with a scroll bar (mech lab, pilots, briefing text, encyclopedia, load and save,
       the options' hot keys) scrolls it the right way, an item at a time, and the
@@ -269,6 +283,15 @@ The interface only rests in a headset session, so no desktop run covers it.
       each is measured with `scripts/bench.sh` on the Pi before and after.
 
 ## On the Quest (VR, `future-features/VR-TABLETOP.md`)
+
+- [ ] **Called shots on the left stick** (branch `formation-aim`). In a mission with a
+      mech selected: click the left stick in and hold it, push it up, down, left or
+      right: the pointer's dot turns yellow, and pointing at an enemy mech shows "Aim at
+      Head / Legs / Left Arm / Right Arm" above its bar; pull the trigger on it for the
+      aimed attack. The map does not pan while the stick is clicked, nor when it is let
+      go still pushed, until it comes back to the centre. Clicked in without a push it
+      is force fire (F) as before. The direction holds as the thumb eases off or rolls
+      a little round, and does not flicker on a diagonal.
 
 - [ ] **Left stick pans the way you face** (PR #170).
       In a mission, turn your body (or head) to the side and then round, and
