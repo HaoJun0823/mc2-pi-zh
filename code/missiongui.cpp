@@ -4314,9 +4314,10 @@ long MissionInterfaceManager::makeTargetCursor( bool lineOfSight, long moverCoun
 		{
 			if ( target->getObjectType()->getSubType() == BUILDING_SUBTYPE_LANDBRIDGE )
 			{
-				//Check if forcing fire or fire from current.  If so, shoot away.
-				if ( gos_GetKeyStatus( (gosEnum_KeyIndex)commands[FORCE_FIRE_KEY].key ) == KEY_HELD || 
-					 controlGui.getFireFromCurrentPos() )
+				//Check if forcing fire.  If so, shoot away.
+				// (fire from current position over a bridge is a move in
+				// formation across it, as over the ground: makeNoTargetCursor)
+				if ( gos_GetKeyStatus( (gosEnum_KeyIndex)commands[FORCE_FIRE_KEY].key ) == KEY_HELD )
 				{
 					target->setTargeted(true);
 				}
