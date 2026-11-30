@@ -57,7 +57,7 @@ extern UserHeapPtr guiHeap;
 void *gMalloc (long size);
 void gFree (void *me);
 
-#define MAX_COMMAND 110
+#define MAX_COMMAND 112
 //--------------------------------------------------------------------------------------
 class MissionInterfaceManager
 {
@@ -355,6 +355,11 @@ public:
 		int aimLeg();
 		int aimArm();
 		int aimHead();
+		int aimLeftArm();
+		int aimRightArm();
+		int aimOneArm( long location );
+		// the aim keys' label over the mech aimed at (Appearance::setCalledShot)
+		static void showCalledShot( GameObject* aimedAt, int textId );
 		int removeCommand();
 		int powerUp();
 		int powerDown();

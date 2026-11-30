@@ -3461,6 +3461,8 @@
 #define IDS_HOTKEY_NEW_GROUP            43254
 #define IDS_GROUP_SELECTED              43255
 #define IDS_GROUP_MADE                  43256
+#define IDS_HOTKEY_AIM_LEFT_ARM         43257
+#define IDS_HOTKEY_AIM_RIGHT_ARM        43258
 #define IDS_MISSION_FAILED              44000
 #define IDS_MISSION_SUCCESS             44001
 #define IDS_STRINGNEXT                  45000

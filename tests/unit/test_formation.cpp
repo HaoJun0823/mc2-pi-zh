@@ -226,4 +226,63 @@ TEST_CASE("Reach: cells walkable from the start, inside the square, not past a w
 	CHECK_FALSE(none.contains(0, 0));
 }
 
+TEST_CASE("keepShape: each unit keeps its place around the group's centre")
+{
+	// an L of three around (100, 100)
+	const Point movers[3] = { { 90.f, 100.f }, { 110.f, 100.f }, { 100.f, 130.f } };
+	const Point goal = { 500.f, -200.f };
+	Point out[3];
+	formation::keepShape(movers, 3, goal, 1000.f, out);
+
+	// the centre lands on the goal, every offset unchanged (not turned)
+	const Point c = centroid(out, 3);
+	CHECK(c.x == doctest::Approx(goal.x));
+	CHECK(c.y == doctest::Approx(goal.y));
+	const Point from = centroid(movers, 3);
+	for (int i = 0; i < 3; i++)
+	{
+		CHECK(out[i].x - goal.x == doctest::Approx(movers[i].x - from.x));
+		CHECK(out[i].y - goal.y == doctest::Approx(movers[i].y - from.y));
+	}
+}
+
+TEST_CASE("keepShape: a group spread wider than maxRadius is drawn in, shape kept")
+{
+	// two units 100 apart and one 1000 away: the farthest ends maxRadius out
+	const Point movers[3] = { { 0.f, 0.f }, { 100.f, 0.f }, { 0.f, 1000.f } };
+	const Point goal = { 0.f, 0.f };
+	Point out[3];
+	const float maxRadius = 200.f;
+	formation::keepShape(movers, 3, goal, maxRadius, out);
+
+	float farthest = 0.f;
+	for (int i = 0; i < 3; i++)
+		farthest = std::fmax(farthest, std::hypot(out[i].x - goal.x, out[i].y - goal.y));
+	CHECK(farthest == doctest::Approx(maxRadius));
+	// scaled, not bent: the first two stay on a line parallel to x
+	CHECK(out[0].y == doctest::Approx(out[1].y));
+	CHECK(out[1].x > out[0].x);
+	const Point c = centroid(out, 3);
+	CHECK(c.x == doctest::Approx(goal.x));
+	CHECK(c.y == doctest::Approx(goal.y));
+}
+
+TEST_CASE("keepShape: one unit, or all on one spot, go to the goal")
+{
+	const Point one[1] = { { 7.f, 9.f } };
+	const Point goal = { -3.f, 4.f };
+	Point out[2];
+	formation::keepShape(one, 1, goal, 100.f, out);
+	CHECK(out[0].x == doctest::Approx(goal.x));
+	CHECK(out[0].y == doctest::Approx(goal.y));
+
+	const Point same[2] = { { 5.f, 5.f }, { 5.f, 5.f } };
+	formation::keepShape(same, 2, goal, 100.f, out);
+	for (int i = 0; i < 2; i++)
+	{
+		CHECK(out[i].x == doctest::Approx(goal.x));
+		CHECK(out[i].y == doctest::Approx(goal.y));
+	}
+}
+
 }
