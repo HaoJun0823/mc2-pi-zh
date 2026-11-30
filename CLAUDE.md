@@ -86,7 +86,7 @@ python3 scripts/cppcheck_gate.py --build-dir build --files code/foo.cpp
 python3 scripts/validate_campaign.py --root ../mc2srcdata --all-missions
 python3 scripts/validate_campaign.py --root ../mc2game-testbed --root ../mc2srcdata --campaign ../mc2game-testbed/data/campaign/campaign.fit
 # Map catalogue: every stock map's buildings (engine dump, headless) and starts -> campaigns/maps.md, .json
-python3 scripts/map_catalogue.py --src-data ../mc2srcdata --game-dir ../mc2game --out campaigns/maps
+python3 scripts/map_catalogue.py --src-data ../mc2srcdata --game-dir ../mc2game --out campaigns/maps --allow-undumped "ai_glenn m0101 mc2_demo objtest"
 
 # Game data from an alariq/mc2srcdata checkout (platform independent; copy to the Pi)
 scripts/build_gamedata.sh --src-data ../mc2srcdata --build-dir build --out ../mc2game [--no-movies]

@@ -16,7 +16,10 @@ Writes <out>.json (everything, for the skills) and <out>.md (a summary to
 read).
 
 usage: scripts/map_catalogue.py --src-data DIR --out campaigns/maps
-           (--game-dir DIR | --from-logs DIR) [--missions "a b"] [--log-dir DIR] [-q]
+           (--game-dir DIR | --from-logs DIR) [--missions "a b"] [--log-dir DIR]
+           [--allow-undumped "a b"] [-q]
+  exit 1 when a map could not be dumped (unless allowed) or its dump is
+  incomplete, 2 when --game-dir cannot run the game
   --game-dir DIR   run each mission there headless (xvfb-run, llvmpipe) for a
                    few frames to dump its buildings; the logs are kept in
                    --log-dir (default: <out>-logs)
@@ -28,6 +31,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -39,7 +43,7 @@ STRUCTURE_CONDITIONS = {4: 'DestroySpecificStructure', 9: 'CaptureOrDestroySpeci
 
 OBJECT_LINE = re.compile(r'^\[OBJECT\] (\w+) type=(-?\d+) class=(-?\d+) team=(-?\d+) '
                          r'x=(-?[\d.]+) y=(-?[\d.]+) row=(-?\d+) col=(-?\d+) name="(.*)"\s*$')
-MAP_LINE = re.compile(r'^\[MAP\] (\S+) side=([\d.]+) vertices=(\d+)')
+MAP_LINE = re.compile(r'^\[MAP\] (\S+) side=([\d.]+) vertices=(\d+) buildings=(\d+) turrets=(\d+)')
 
 
 def _num(value, cast=float):
@@ -83,30 +87,43 @@ def mission_facts(text, name):
         facts['nav'].append({'x': _num(fit.get(b, 'xPos')), 'y': _num(fit.get(b, 'yPos')),
                              'radius': _num(fit.get(b, 'radius'))})
         n += 1
-    for block in fit.order:
-        m = re.match(r'^Team\d+Objective(\d+)(Condition|FailureCondition)\d+$', block)
-        if not m:
+    # conditions as the engine reads them: by the counts, and in version 2
+    # missions named ObjectiveKConditionN (CObjective::Read)
+    version = _num(fit.get('Objectives Version', 'Version'), int) or 3
+    for team in range(8):
+        tblock = 'Team%dObjectives' % team
+        if not fit.has_block(tblock):
             continue
-        species = _num(fit.get(block, 'ConditionSpecies'), int)
-        if species not in STRUCTURE_CONDITIONS:
-            continue
-        objective = block[:block.index(m.group(2))]
-        facts['objective_buildings'].append({
-            'x': _num(fit.get(block, 'PositionX')), 'y': _num(fit.get(block, 'PositionY')),
-            'condition': STRUCTURE_CONDITIONS[species],
-            'objective': fit.get(objective, 'Title') or objective,
-        })
+        for o in range(_num(fit.get(tblock, 'NumObjectives'), int) or 0):
+            objective = 'Team%dObjective%d' % (team, o)
+            if not fit.has_block(objective):
+                break
+            for kind, count in (('Condition', 'NumConditions'), ('FailureCondition', 'NumFailureConditions')):
+                prefix = 'Objective%d' % o if (version == 2 and kind == 'Condition') else objective
+                for k in range(_num(fit.get(objective, count), int) or 0):
+                    block = '%s%s%d' % (prefix, kind, k)
+                    species = _num(fit.get(block, 'ConditionSpecies'), int)
+                    if species not in STRUCTURE_CONDITIONS:
+                        continue
+                    facts['objective_buildings'].append({
+                        'x': _num(fit.get(block, 'PositionX')), 'y': _num(fit.get(block, 'PositionY')),
+                        'condition': STRUCTURE_CONDITIONS[species],
+                        'objective': fit.get(objective, 'Title') or objective,
+                    })
     return facts
 
 
 #---------------------------------------------------------------- engine dump
 def parse_dump(text):
-    """The [MAP] and [OBJECT] lines of a run with MC2_DUMP_OBJECTS=1, or None."""
-    side, objects, seen = None, [], False
+    """The [MAP] and [OBJECT] lines of a run with MC2_DUMP_OBJECTS=1, or None.
+    'expected' is the [MAP] line's building and turret counts: stderr can
+    land inside a buffered stdout line and spoil it, so a short list shows."""
+    side, objects, seen, expected = None, [], False, None
     for line in text.replace('\r', '').split('\n'):
         m = MAP_LINE.match(line)
         if m:
             seen, side = True, float(m.group(2))
+            expected = {'building': int(m.group(4)), 'turret': int(m.group(5))}
             continue
         m = OBJECT_LINE.match(line)
         if m:
@@ -114,7 +131,7 @@ def parse_dump(text):
             objects.append({'kind': m.group(1), 'type': int(m.group(2)), 'class': int(m.group(3)),
                             'team': int(m.group(4)), 'x': float(m.group(5)), 'y': float(m.group(6)),
                             'row': int(m.group(7)), 'col': int(m.group(8)), 'name': m.group(9)})
-    return {'side': side, 'objects': objects} if seen else None
+    return {'side': side, 'objects': objects, 'expected': expected} if seen else None
 
 
 def _label(obj):
@@ -152,16 +169,23 @@ def catalogue_entry(name, facts, dump, reason=None):
     entry['objects'] = objects
     entry['buildings_total'] = sum(1 for o in objects if o['kind'] == 'building')
     entry['turrets_total'] = sum(1 for o in objects if o['kind'] == 'turret')
+    expected = dump.get('expected') if dump else None
+    entry['dump_incomplete'] = bool(expected) and (
+        expected['building'] != entry['buildings_total'] or expected['turret'] != entry['turrets_total'])
     # the objective's building, as the engine places it
     for ob in entry['objective_buildings']:
+        if ob['x'] is None or ob['y'] is None:
+            continue
         for o in objects:
-            if ob['x'] is not None and vc._close_enough(ob['x'], o['x']) and vc._close_enough(ob['y'], o['y']):
+            if vc._close_enough(ob['x'], o['x']) and vc._close_enough(ob['y'], o['y']):
                 ob.update({'name': o['name'], 'type': o['type'], 'row': o['row'], 'col': o['col']})
                 break
     return entry
 
 
 def _xy(x, y):
+    if x is None or y is None:
+        return '(?, ?)'
     return '(%.0f, %.0f)' % (x, y)
 
 
@@ -220,11 +244,34 @@ def render_markdown(entries):
         out.append('Buildings and turrets (%d): %s.' % (
             len(e['objects']), ', '.join('%s x%d' % (n, c) if c > 1 else n for n, c in counts[:25])
             + (', ...' if len(counts) > 25 else '')))
+        if e.get('dump_incomplete'):
+            out.append('')
+            out.append('The dump is incomplete: its [MAP] line counted more objects than were read '
+                       '(a log line was spoiled). Run the map again.')
     out.append('')
     return '\n'.join(out)
 
 
 #---------------------------------------------------------------- running
+def prepare_game_dir(game_dir):
+    """Without options.cfg a game folder only runs the hardware sniffer on
+    its first launch and exits (code/mechcmd2.cpp): do what smoke.sh does."""
+    for cfg in ('options.cfg', 'orgprefs.cfg'):
+        path = os.path.join(game_dir, cfg)
+        minprefs = os.path.join(game_dir, 'minprefs.cfg')
+        if not os.path.exists(path) and os.path.exists(minprefs):
+            shutil.copyfile(minprefs, path)
+
+
+def game_dir_problem(game_dir):
+    """Why missions cannot be run from game_dir, or None."""
+    if not shutil.which('xvfb-run'):
+        return 'xvfb-run not found (install xvfb)'
+    if not os.path.isfile(os.path.join(game_dir, 'mc2')):
+        return 'no mc2 in %s (copy a build in, as smoke.sh --build-dir does)' % game_dir
+    return None
+
+
 def dump_mission(game_dir, name, log_path, frames=3, timeout=180):
     """Run a mission headless with MC2_DUMP_OBJECTS=1; the log text."""
     env = dict(os.environ, LIBGL_ALWAYS_SOFTWARE='1', SDL_AUDIODRIVER='dummy',
@@ -251,9 +298,18 @@ def main(argv=None):
     src.add_argument('--from-logs')
     ap.add_argument('--missions', default='')
     ap.add_argument('--log-dir')
+    ap.add_argument('--allow-undumped', default='',
+                    help='maps that may fail to dump without failing the run (stock: '
+                         '"ai_glenn m0101 mc2_demo objtest")')
     ap.add_argument('-q', '--quiet', action='store_true')
     args = ap.parse_args(argv)
 
+    if args.game_dir:
+        problem = game_dir_problem(args.game_dir)
+        if problem:
+            print('map_catalogue: %s' % problem, file=sys.stderr)
+            return 2
+        prepare_game_dir(args.game_dir)
     data = vc.DataTree([args.src_data])
     names = args.missions.split() or vc.all_missions(data)
     log_dir = args.from_logs or args.log_dir or args.out + '-logs'
@@ -285,9 +341,13 @@ def main(argv=None):
         json.dump(entries, f, indent=1)
     with open(args.out + '.md', 'w') as f:
         f.write(render_markdown(entries))
-    print('map_catalogue: %d maps, %d without a building dump%s' % (
-        len(entries), len(missing), (': ' + ' '.join(missing)) if missing else ''))
-    return 0
+    incomplete = [e['name'] for e in entries if e.get('dump_incomplete')]
+    print('map_catalogue: %d maps, %d without a building dump%s%s' % (
+        len(entries), len(missing), (': ' + ' '.join(missing)) if missing else '',
+        ('; incomplete dumps: ' + ' '.join(incomplete)) if incomplete else ''))
+    allowed = {n.lower() for n in args.allow_undumped.split()}
+    unexpected = [n for n in missing if n.lower() not in allowed] + incomplete
+    return 1 if unexpected else 0
 
 
 if __name__ == '__main__':

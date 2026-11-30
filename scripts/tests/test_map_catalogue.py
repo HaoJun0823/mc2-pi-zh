@@ -113,6 +113,23 @@ class Facts(unittest.TestCase):
                                                      'condition': 'DestroySpecificStructure',
                                                      'objective': 'Destroy Hangar'}])
 
+    def test_objective_buildings_follow_the_counts(self):
+        # a stale condition past NumConditions is not read by the engine
+        stale = MISSION.replace('[Script]', '[Team0Objective0Condition1]\nul ConditionSpecies = 4\n'
+                                            'f PositionX = 1.0\nf PositionY = 2.0\n\n[Script]')
+        self.assertEqual(len(mc.mission_facts(stale, 'm1')['objective_buildings']), 1)
+
+    def test_version_2_conditions_have_no_team(self):
+        old = (MISSION.replace('[Team0Objective0Condition0]', '[Objective0Condition0]')
+                      .replace('[Team0Objectives]', '[Objectives Version]\nul Version = 2\n\n[Team0Objectives]'))
+        self.assertEqual(len(mc.mission_facts(old, 'm1')['objective_buildings']), 1)
+
+    def test_missing_coordinates_do_not_crash(self):
+        text = MISSION.replace('f xPos = 3136.000000\n', '').replace(
+            'f PositionY = -277.333344\n', '')
+        e = mc.catalogue_entry('m1', mc.mission_facts(text, 'm1'), mc.parse_dump(LOG))
+        self.assertIn('?', mc.render_markdown([e]))
+
     def test_color_map_from_the_block(self):
         f = mc.mission_facts(MISSION.replace('[Script]', '[ColorMap]\nst ColorMapName = "mc2_01"\n\n[Script]'), 'tb')
         self.assertEqual(f['color_map'], 'mc2_01')
@@ -128,6 +145,14 @@ class Dump(unittest.TestCase):
                                   'x': 3221.333008, 'y': -277.333344, 'row': 225, 'col': 156,
                                   'name': 'Hangar'})
         self.assertEqual(d['objects'][3]['kind'], 'turret')
+
+    def test_a_lost_object_line_is_noticed(self):
+        # stderr can land inside a buffered stdout line and spoil it
+        broken = LOG.replace('[OBJECT] building type=600', 'STOP: x [OBJECT] building type=600')
+        e = mc.catalogue_entry('m1', mc.mission_facts(MISSION, 'm1'), mc.parse_dump(broken))
+        self.assertIn('incomplete', mc.render_markdown([e]))
+        whole = mc.catalogue_entry('m1', mc.mission_facts(MISSION, 'm1'), mc.parse_dump(LOG))
+        self.assertNotIn('incomplete', mc.render_markdown([whole]))
 
     def test_no_dump_lines(self):
         self.assertIsNone(mc.parse_dump('nothing here\n'))
@@ -176,6 +201,46 @@ class Render(unittest.TestCase):
 
 
 class Main(unittest.TestCase):
+    def run_main(self, args):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            return mc.main(args), out.getvalue()
+
+    def tree(self, d, logs=True):
+        src = os.path.join(d, 'src')
+        os.makedirs(os.path.join(src, 'missions'))
+        for name in ('m1', 'm2'):
+            with open(os.path.join(src, 'missions', name + '.fit'), 'w') as f:
+                f.write(MISSION)
+        logdir = os.path.join(d, 'logs')
+        os.makedirs(logdir)
+        if logs:
+            with open(os.path.join(logdir, 'm1.log'), 'w') as f:
+                f.write(LOG)
+        return src, logdir
+
+    def test_an_undumped_map_fails_unless_allowed(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, logs = self.tree(d)
+            out = os.path.join(d, 'maps')
+            self.assertEqual(self.run_main(['--src-data', src, '--from-logs', logs, '--out', out])[0], 1)
+            self.assertEqual(self.run_main(['--src-data', src, '--from-logs', logs, '--out', out,
+                                            '--allow-undumped', 'm2'])[0], 0)
+
+    def test_a_game_dir_without_the_game_is_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, _ = self.tree(d)
+            status, text = self.run_main(['--src-data', src, '--game-dir', d, '--out', os.path.join(d, 'maps')])
+            self.assertEqual(status, 2)
+            self.assertIn('mc2', text)
+
+    def test_options_cfg_is_made_from_minprefs(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, 'minprefs.cfg'), 'w') as f:
+                f.write('prefs')
+            mc.prepare_game_dir(d)
+            with open(os.path.join(d, 'options.cfg')) as f:
+                self.assertEqual(f.read(), 'prefs')
+
     def test_from_logs(self):
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, 'src')
@@ -187,8 +252,7 @@ class Main(unittest.TestCase):
             with open(os.path.join(logs, 'm1.log'), 'w') as f:
                 f.write(LOG)
             out = os.path.join(d, 'maps')
-            with contextlib.redirect_stdout(io.StringIO()):
-                status = mc.main(['--src-data', src, '--from-logs', logs, '--out', out, '-q'])
+            status, _ = self.run_main(['--src-data', src, '--from-logs', logs, '--out', out, '-q'])
             self.assertEqual(status, 0)
             with open(out + '.json') as f:
                 self.assertEqual(json.load(f)[0]['buildings_total'], 3)
