@@ -233,7 +233,14 @@ context in one pass).
    into the validator above. It also found and fixed a crash at the end of
    every won `-mission` run. Not yet played by a person.
 2. **Validator**, test-first against stock missions (all must pass) and broken
-   fixtures.
+   fixtures. Built 2026-11-30 (`scripts/validate_campaign.py`, branch
+   `campaign-validator`; 39 tests in `scripts/tests/`): counts, references,
+   unit positions, flags, comment lines, map textures (a reused map's pink
+   terrain is an error that names the fix), movies and sounds. All 46 stock
+   missions and both stock campaigns pass with no errors; `install.sh` runs
+   it on what it installs. Not yet: buildings named by objectives (needs the
+   map catalogue), unit profiles and variants, purchase components, text
+   lengths.
 3. **Map catalogue** for stock maps.
 4. `mc2-mission-design` + `mc2-mission-build` + `mc2-mission-validate`, proved
    by rebuilding the test mission from a spec.

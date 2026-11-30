@@ -77,3 +77,10 @@ if [ "$CAMPAIGN" = 1 ]; then
 fi
 
 echo "installed $NAME into $GAME_DIR"
+
+# Check what was installed (stage 7 of the pipeline): the game folder first,
+# then the source data for what the mission reuses.
+REPO="$(cd "$HERE/../.." && pwd)"
+CHECK=(--mission "$NAME")
+[ "$CAMPAIGN" = 1 ] && CHECK=(--campaign "$GAME_DIR/data/campaign/campaign.fit")
+python3 "$REPO/scripts/validate_campaign.py" --root "$GAME_DIR" --root "$SRC_DATA" "${CHECK[@]}"
