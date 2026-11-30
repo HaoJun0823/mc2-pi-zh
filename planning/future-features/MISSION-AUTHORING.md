@@ -243,7 +243,15 @@ context in one pass).
    it on what it installs. Not yet: buildings named by objectives (needs the
    map catalogue), unit profiles and variants, purchase components, text
    lengths.
-3. **Map catalogue** for stock maps.
+3. **Map catalogue** for stock maps. Built 2026-11-30 (branch `map-catalogue`):
+   `scripts/map_catalogue.py` writes `campaigns/maps.md` and `maps.json` from
+   each mission file (size, sky, rain, water, color map, part starts with
+   team and unit, nav markers, the buildings its objectives name) and an
+   engine dump (`MC2_DUMP_OBJECTS=1`, `code/mission.cpp`: every building and
+   turret with type, name, team, exact position and map cell, as objectives
+   see them). The dump settled the cell convention: an objective's `CellX`
+   is the map row, `CellY` the column. Not yet: passable regions beyond the
+   known starts, a picture of each map.
 4. `mc2-mission-design` + `mc2-mission-build` + `mc2-mission-validate`, proved
    by rebuilding the test mission from a spec.
 5. `mc2-lore` + `mc2-campaign-design`, proved by a three-mission campaign from
