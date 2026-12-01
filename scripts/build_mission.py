@@ -15,10 +15,11 @@ campaigns/testbed/tb_01.toml):
               it marches on), route (convoy: [[x, y], ...], driven once,
               ignoring contacts; release optional), withdraw + exit (any
               enemy: when that objective succeeds, it walks to exit and
-              withdraws, counting as fled), rotation, variant
+              withdraws, counting as fled once out of the player's view),
+              rotation, variant
               (VariantNumber), paint ("player" | "enemy" | [base,
               highlight1, highlight2]); a group's units share one brain,
-              so the same route, exit and release
+              so the same route, exit, release and withdraw
   [[objective]] id, title, description, kind ("reach" | "destroy_building"
               | "destroy_units" | "capture_units" | "drive_off" |
               "protect"), area + radius (reach), building + near
@@ -218,6 +219,10 @@ def team_groups(parts):
             else:
                 groups.append((p['group'], [n]))
     blocks += [(1, g, numbers) for g, (_name, numbers) in enumerate(groups)]
+    if len(groups) > MAX_MOVERGROUPS or len(player) > MAX_MOVERGROUPS * MAX_MOVERGROUP_COUNT_START:
+        # part ids hold 16 group blocks per commander (calcPartId)
+        raise SpecError('%d enemy group blocks (12 units each): the engine holds %d per side'
+                        % (len(groups), MAX_MOVERGROUPS))
     return blocks
 
 
@@ -336,6 +341,10 @@ def resolve(spec, catalogue, units):
             ob['deadline'] = float(_number(o, 'deadline', 0, where))
             if ob['deadline'] <= 0:
                 raise SpecError('%s: deadline must be seconds after the mission starts, above 0' % where)
+            if kind == 'protect':
+                # the engine fails an objective only when all its failure
+                # conditions succeed: the deadline would need the loss too
+                raise SpecError('%s: a protect objective cannot have a deadline' % where)
         if kind == 'reach':
             ob['x'], ob['y'] = _point(o.get('area'), '%s: area' % where)
             ob['radius'] = float(_number(o, 'radius', 256, where))
@@ -358,7 +367,11 @@ def resolve(spec, catalogue, units):
             if o.get('approach') is not None:
                 ob['approach'] = _point(o['approach'], '%s: approach' % where)
             else:
-                onmap = [s for s in entry['starts'] if not s.get('offmap')] or [{'x': 1e9, 'y': 1e9}]
+                onmap = [s for s in entry['starts'] if not s.get('offmap')]
+                if not onmap:
+                    raise SpecError('%s: map %s has no on-map start to approach the %s from; give approach = '
+                                    '[x, y], a passable point within %.0f m' % (where, m['map'], b['building'],
+                                                                              MAX_APPROACH))
                 near = min(onmap, key=lambda s: (s['x'] - b['x']) ** 2 + (s['y'] - b['y']) ** 2)
                 dist = ((near['x'] - b['x']) ** 2 + (near['y'] - b['y']) ** 2) ** 0.5
                 if dist > MAX_APPROACH:
@@ -387,10 +400,10 @@ def resolve(spec, catalogue, units):
                 raise SpecError('%s %s: %s %s is not an objective' % (p['unit'], p['group'], key, p[key]))
         # a group's brain is one script: its units share its route and exit
         if p['side'] == 'enemy':
-            mine = (p['route'], p['exit'], p['release'])
+            mine = (p['route'], p['exit'], p['release'], p['withdraw'])
             if shared.setdefault(brain_name(p), mine) != mine:
-                raise SpecError('units of group %s share one brain: give them the same route, exit and release'
-                                % p['group'])
+                raise SpecError('units of group %s share one brain: give them the same route, exit, release '
+                                'and withdraw' % p['group'])
     return {'mission': m, 'map': entry, 'parts': parts, 'objectives': objectives,
             'purchase': spec.get('purchase') or {}}
 
@@ -619,7 +632,10 @@ def _withdraw(w):
     w = (objective index, objective id, (x, y)) or None. On the objective's
     success the unit walks to the exit ignoring contacts, then withdraws:
     the engine removes it once it is out of the player's view, and it
-    counts as fled (DeadOrFledSpecificEnemyUnit)."""
+    counts as fled (DeadOrFledSpecificEnemyUnit). With USE_TEAMS off the
+    withdraw goal is where it stands (MechWarrior::calcWithdrawGoal), so a
+    unit the player keeps watching waits at the exit and is not fled yet:
+    put exits where the fight does not look, or make drive_off secondary."""
     if not w:
         return '', '', '', ''
     index, _, (x, y) = w
@@ -852,6 +868,8 @@ def render_autoplay(name, objectives):
                 a = by_id[a]['after']
     # a protect objective succeeds when the one it waits on does: nothing to play
     steps = [o for o in objectives if (not o['secondary'] or o['id'] in needed) and o['kind'] != 'protect']
+    if not steps:
+        raise SpecError('autoplay has nothing to play: every primary objective is protect')
     if len(steps) + AUTOPLAY_FIXED_STATES > MAX_FSM_STATES:
         raise SpecError('autoplay plays at most %d objectives (one ABL state each, %d states per script); '
                         'this mission has %d to play' % (MAX_FSM_STATES - AUTOPLAY_FIXED_STATES,

@@ -5,6 +5,7 @@ catalogue of test_build_mission.py.
 Run: python3 -m unittest discover -s scripts/tests
 """
 
+import json
 import os
 import sys
 import unittest
@@ -87,6 +88,19 @@ class Campaign(unittest.TestCase):
         with self.assertRaises(bm.SpecError) as cm:
             self.build(CAMPAIGN.replace('t2.toml', 'nope.toml'))
         self.assertIn('nope.toml', str(cm.exception))
+
+    def test_a_missing_map_pak_writes_nothing(self):
+        # checked before any file is written, so no half-installed campaign
+        os.remove(os.path.join(self.t.root, 'missions', 'stock.pak'))
+        cat = os.path.join(self.t.dir.name, 'maps.json')
+        with open(cat, 'w') as f:
+            json.dump(list(CATALOGUE.values()), f)
+        self.spec('campaign.toml', CAMPAIGN)
+        out = os.path.join(self.t.dir.name, 'game')
+        status = bc.main(['--campaign', os.path.join(self.dir, 'campaign.toml'), '--src-data', self.t.root,
+                          '--catalogue', cat, '--out', out])
+        self.assertEqual(status, 2)
+        self.assertFalse(os.path.exists(out))
 
     def test_a_group_needs_missions(self):
         with self.assertRaises(bm.SpecError) as cm:

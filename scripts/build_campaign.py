@@ -122,18 +122,22 @@ def main(argv=None):
     except SpecError as e:
         print('build_campaign: %s: %s' % (args.campaign, e), file=sys.stderr)
         return 2
-    for rel, body in files.items():
-        path = os.path.join(args.out, *rel.split('/'))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, 'w', newline='\n') as f:
-            f.write(body)
-    # each mission's .pak is its map's
+    # each mission's .pak is its map's: all found before anything is
+    # written, so a failure leaves no half-installed campaign
+    paks = []
     for mid, mapname in missions:
         pak = data.path('missions/%s.pak' % mapname)
         if not pak:
             print('build_campaign: %s: no loose missions/%s.pak in %s' % (mid, mapname, args.src_data),
                   file=sys.stderr)
             return 2
+        paks.append((pak, mid))
+    for rel, body in files.items():
+        path = os.path.join(args.out, *rel.split('/'))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', newline='\n') as f:
+            f.write(body)
+    for pak, mid in paks:
         shutil.copyfile(pak, os.path.join(args.out, 'data', 'missions', '%s.pak' % mid))
     cid = bm.load_spec(text)['campaign']['id']
     print('build_campaign: %s: %d missions, %d files into %s' % (cid, len(missions), len(files), args.out))

@@ -439,6 +439,51 @@ class Kinds(unittest.TestCase):
             self.t.build(SPEC)
         self.assertIn('approach', str(cm.exception))
 
+    def test_a_deadline_cannot_go_on_a_protect(self):
+        # the engine fails an objective only when all its failure conditions
+        # succeed: a deadline would need the building lost as well
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC.replace('[purchase]', PROTECT + 'until = "wave"\ndeadline = 60\nsecondary = true\n\n'
+                                      '[purchase]'))
+        self.assertIn('deadline', str(cm.exception))
+
+    def test_a_group_shares_one_withdraw(self):
+        spec = SPEC.replace('group = "guards"\nbrain = "guard"\n',
+                            'group = "guards"\nbrain = "guard"\nwithdraw = "hangar"\nexit = [0, 0]\n')
+        spec = spec.replace('[[objective]]', '[[unit]]\nside = "enemy"\nunit = "Harasser"\nat = 3\n'
+                            'group = "guards"\nbrain = "guard"\nwithdraw = "field"\nexit = [0, 0]\n\n'
+                            '[[objective]]', 1)
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(spec)
+        self.assertIn('withdraw', str(cm.exception))
+
+    def test_too_many_enemy_groups(self):
+        # part ids hold 16 group blocks per commander (calcPartId)
+        extra = ''.join('[[unit]]\nside = "enemy"\nunit = "Harasser"\nat = [%d, 100]\ngroup = "g%d"\n\n'
+                        % (10 * k, k) for k in range(15))
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC.replace('[[objective]]', extra + '[[objective]]', 1))
+        self.assertIn('16', str(cm.exception))
+
+    def test_autoplay_needs_something_to_play(self):
+        spec = SPEC.replace('kind = "reach"\narea = [300, 300]\n',
+                            'kind = "reach"\narea = [300, 300]\nsecondary = true\n')
+        for oid in ('hangar', 'wave'):
+            spec = spec.replace('id = "%s"\n' % oid, 'id = "%s"\nsecondary = true\n' % oid)
+        spec = spec.replace('[purchase]', PROTECT + 'until = "wave"\n\n[purchase]')
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(spec, autoplay=True)
+        self.assertIn('autoplay', str(cm.exception))
+
+    def test_no_on_map_start_to_approach_from(self):
+        for s in self.t.catalogue['stock']['starts']:
+            s['offmap'] = True
+        spec = SPEC.replace('at = 0\n', 'at = [100, 200]\n', 1).replace('at = 1\n', 'at = [900, 950]\n')
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(spec.replace('at = 2\n', 'at = [950, 900]\n'))
+        self.assertIn('approach', str(cm.exception))
+        self.assertIn('no on-map start', str(cm.exception))
+
     def test_autoplay_fits_the_engines_state_limit(self):
         # nine states per fsm (MAX_STATE_HANDLES_PER_MODULE 10, handle 0
         # unused): one state per objective, captures and approaches inside it
