@@ -393,6 +393,10 @@ if(MC2_STRICT_WARNINGS)
         "${MC2_STRICT_WARNINGS};-Wno-unknown-pragmas;${_mc2_legacy_isystem}")
 endif()
 target_link_libraries(mc2 mclib gosfx mlr stuff gui gameos gameos_main windows ZLIB::ZLIB ${SDL2_LIBRARIES} SDL2_mixer::SDL2_mixer ${ADDITIONAL_LIBS} ${MC2_GL_LIBS})
+if(NOT ANDROID)
+    # ZH_PATCH: runtime CJK atlas generation via SDL_ttf
+    target_link_libraries(mc2 SDL2_ttf::SDL2_ttf)
+endif()
 if(MC2_NET)
     # two processes over the real transport: CTest on the desktop, by hand on a Quest
     add_executable(net_ping tests/net/net_ping.cpp GameOS/gameos/gos_net_gns.cpp)

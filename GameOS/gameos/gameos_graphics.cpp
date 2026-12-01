@@ -2,6 +2,9 @@
 #include <map>
 #include <algorithm>
 #include <string>
+#include <cstdlib>
+#include <set>
+#include <SDL2/SDL_ttf.h>
 
 #include "gameos.hpp"
 #include "font3d.hpp"
@@ -1136,6 +1139,51 @@ bool gosTexture::createHardwareTexture() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// UTF-8 decoding helpers.  The stock game treats every byte of a string as one
+// glyph; Chinese text comes back from the runtime override as UTF-8, so all
+// text measuring/drawing paths must walk codepoints instead of bytes.
+// Invalid/truncated sequences are consumed one byte at a time (old behaviour).
+static uint32_t zhUtf8Next(const char* text, int count, int& pos)
+{
+    unsigned char c = (unsigned char)text[pos];
+    if(c < 0x80) {
+        pos += 1;
+        return c;
+    }
+    if((c & 0xE0) == 0xC0 && pos + 1 < count) {
+        uint32_t cp = ((uint32_t)(c & 0x1F) << 6) |
+                      ((uint32_t)(unsigned char)text[pos + 1] & 0x3F);
+        pos += 2;
+        return cp;
+    }
+    if((c & 0xF0) == 0xE0 && pos + 2 < count) {
+        uint32_t cp = ((uint32_t)(c & 0x0F) << 12) |
+                      ((uint32_t)(unsigned char)text[pos + 1] & 0x3F) << 6 |
+                      ((uint32_t)(unsigned char)text[pos + 2] & 0x3F);
+        pos += 3;
+        return cp;
+    }
+    if((c & 0xF8) == 0xF0 && pos + 3 < count) {
+        uint32_t cp = ((uint32_t)(c & 0x07) << 18) |
+                      ((uint32_t)(unsigned char)text[pos + 1] & 0x3F) << 12 |
+                      ((uint32_t)(unsigned char)text[pos + 2] & 0x3F) << 6 |
+                      ((uint32_t)(unsigned char)text[pos + 3] & 0x3F);
+        pos += 4;
+        return cp;
+    }
+    pos += 1;
+    return c;
+}
+
+static int zhUtf8Count(const char* text, int count)
+{
+    int n = 0;
+    for(int i = 0; i < count; ++n)
+        zhUtf8Next(text, count, i);
+    return n;
+}
+
+////////////////////////////////////////////////////////////////////////////////
 class gosFont {
         friend class gosRenderer;
     public:
@@ -1150,6 +1198,9 @@ class gosFont {
         int getCharAdvance(int c) const;
         const gosGlyphMetrics& getGlyphMetrics(int c) const;
 
+    private:
+        int glyphIndex(int c) const;
+    public:
 
         DWORD getTextureId() const { return tex_id_; }
         const char* getName() const { return font_name_; }
@@ -2269,8 +2320,12 @@ int findTextBreak(const char* text, const int count, const gosFont* font, const 
         int break_pos = get_next_break(text + pos);
 
         int cur_width = 0;
-        for(int j=0;j<break_pos;++j) {
-            cur_width += font->getCharAdvance(text[pos + j]);
+        int bp = 0;
+        while(bp < break_pos) {
+            int step = 1;
+            uint32_t cp = zhUtf8Next(text + pos + bp, break_pos - bp, step);
+            cur_width += font->getCharAdvance((int)cp);
+            bp += step;
         }
 
         // if next possible break will not fit, then return now
@@ -2385,11 +2440,26 @@ void gosRenderer::drawText(const char* text) {
 
     // TODO: take text region into account!!!!
     
-    gosASSERT(text_->getNumVertices() + 6 * count <= text_->getVertexCapacity());
+    gosASSERT(text_->getNumVertices() + 6 * zhUtf8Count(text, count) <= text_->getVertexCapacity());
 
     int ix, iy;
     getTextPos(ix, iy);
 	float x = (float)ix + curTextFracX_, y = (float)iy + curTextFracY_;
+    // ZH_PATCH: TTF ink sits a couple of pixels lower in the button rect than
+    // the stock baked bitmap font.  Small global nudge; overridable at runtime.
+    {
+        static int zh_offx = 0, zh_offy = -1;
+        static bool zh_off_init = false;
+        if(!zh_off_init) {
+            zh_off_init = true;
+            const char* sx = getenv("MC2_ZH_OFFX");
+            const char* sy = getenv("MC2_ZH_OFFY");
+            if(sx && *sx) zh_offx = atoi(sx);
+            if(sy && *sy) zh_offy = atoi(sy);
+        }
+        x += (float)zh_offx;
+        y += (float)zh_offy;
+    }
     const float start_x = x;
     // 1 outside an eye: the same quads as ever
     const float scale_x = eyeTextScaleX_ > 0.0f ? eyeTextScaleX_ : 1.0f;
@@ -2435,11 +2505,12 @@ void gosRenderer::drawText(const char* text) {
                     break;
         }
 
-        for(int i=0; i<num_chars; ++i) {
+        int char_byte = 0;
+        while(char_byte < num_chars) {
 
-            const char c = text[i + pos];
+            const uint32_t cp = zhUtf8Next(text + pos, num_chars, char_byte);
 
-            const gosGlyphMetrics& gm = font->getGlyphMetrics(c);
+            const gosGlyphMetrics& gm = font->getGlyphMetrics((int)cp);
             int char_off_x = gm.minx;
             int char_off_y = font_ascent - gm.maxy;
             int char_w = gm.maxx - gm.minx;
@@ -2457,7 +2528,7 @@ void gosRenderer::drawText(const char* text) {
 
             addCharacter(text_, u0, v0, u1, v1, (float)(x + char_off_x * scale_x), (float)(y + char_off_y * scale_y), (float)(x + (char_off_x + char_w) * scale_x), (float)(y + (char_off_y + char_h) * scale_y));
 
-            x += font->getCharAdvance(c) * scale_x;
+            x += font->getCharAdvance((int)cp) * scale_x;
         }
         y += font_height * scale_y;
         pos += num_chars;
@@ -2755,26 +2826,291 @@ gosFont::~gosFont()
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+////////////////////////////////////////////////////////////////////////////////
+// ZH_PATCH: generate the CJK atlas at runtime with SDL_ttf.
+// The renderer works with a single alpha atlas per font, so rather than adding a
+// second texture (which would force drawText to flush/split every mixed line),
+// we rasterise ASCII + every codepoint used by the dictionary into one atlas
+// and hand it to the existing gosTexture pipeline as an in-memory TGA.
+static const int ZH_CELL = 32;
+static const int ZH_COLS = 64;
+
+static void zhTextToCodepoints(const char* text, int len, std::set<uint32_t>& out)
+{
+    // zhUtf8Next advances i itself; adding an extra step here skipped bytes,
+    // so many dictionary codepoints never reached the atlas and fell back to
+    // glyph 0 (wrong size / wrong height / broken centering).
+    for(int i = 0; i < len; ) {
+        uint32_t cp = zhUtf8Next(text, len, i);
+        if(cp > 127)
+            out.insert(cp);
+    }
+}
+
+static void zhCollectDictionaryCodepoints(std::set<uint32_t>& out)
+{
+    for(int c = 32; c < 127; ++c)
+        out.insert((uint32_t)c);
+
+    const char* path = getenv("MC2_ZH_FILE");
+    if(!path || !*path) {
+        const char* lang = getenv("MC2_ZH");
+        path = (lang && (strcmp(lang, "tw") == 0 || strcmp(lang, "zh-tw") == 0))
+               ? "zh_tw.txt" : "zh_cn.txt";
+    }
+    FILE* f = fopen(path, "rb");
+    if(!f) {
+        SPEW(("ZH", "dictionary not found: %s\n", path));
+        return;
+    }
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if(len <= 0 || len > 16 * 1024 * 1024) {
+        fclose(f);
+        return;
+    }
+    std::vector<char> buf((size_t)len);
+    if(fread(&buf[0], 1, (size_t)len, f) == (size_t)len)
+        zhTextToCodepoints(&buf[0], (int)len, out);
+    fclose(f);
+}
+
+static void zhEncodeUtf8(uint32_t cp, char* out, int& len)
+{
+    if(cp < 0x80) { out[0] = (char)cp; len = 1; }
+    else if(cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        len = 2;
+    } else if(cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        len = 3;
+    } else {
+        out[0] = (char)(0xF0 | (cp >> 18));
+        out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[3] = (char)(0x80 | (cp & 0x3F));
+        len = 4;
+    }
+    out[len] = '\0';
+}
+
+static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
+                                const std::set<uint32_t>& cps,
+                                std::vector<unsigned char>& tga,
+                                gosGlyphInfo& gi)
+{
+    if(!TTF_WasInit() && TTF_Init() != 0)
+        return false;
+    TTF_Font* font = TTF_OpenFont(ttfPath, fontPx);
+    if(!font) {
+        SPEW(("ZH", "TTF_OpenFont failed: %s\n", ttfPath));
+        return false;
+    }
+
+    const int ascii_count = 95;                 // 32..126
+    const int extra = (int)cps.size() - ascii_count;
+    if(extra < 0) { TTF_CloseFont(font); return false; }
+    const int total = ascii_count + extra;
+    const int rows = (total + ZH_COLS - 1) / ZH_COLS;
+    const int W = ZH_COLS * ZH_CELL;
+    const int H = rows * ZH_CELL;
+    std::vector<unsigned char> pixels((size_t)W * H * 4, 0);
+
+    gi = gosGlyphInfo();
+    gi.glyphs_ = new gosGlyphMetrics[total];
+    memset(gi.glyphs_, 0, sizeof(gosGlyphMetrics) * total);
+    gi.num_glyphs_ = total;
+    gi.start_glyph_ = 32;
+    // Match the stock font metric convention: ascent is the distance from the
+    // line top to the baseline, line_skip the per-line Y advance. Original
+    // arial8 = (ascent 9, skip 11) at 8px, so keep the same +1 / +3 offsets.
+    gi.max_advance_ = fontPx + 2;
+    gi.font_ascent_ = fontPx + 1;
+    gi.font_line_skip_ = fontPx + 3;
+
+    std::set<uint32_t>::const_iterator it = cps.begin();
+    const SDL_Color white = {255, 255, 255, 255};
+    for(int slot = 0; slot < total; ++slot) {
+        uint32_t cp;
+        if(slot < ascii_count) {
+            cp = (uint32_t)(32 + slot);
+        } else {
+            while(it != cps.end() && *it < 127) ++it;
+            if(it == cps.end()) { cp = 0xFFFD; }
+            else { cp = *it; ++it; }
+        }
+
+        char utf8[5];
+        int u8len = 0;
+        zhEncodeUtf8(cp, utf8, u8len);
+        SDL_Surface* s = TTF_RenderUTF8_Blended(font, utf8, white);
+
+        int ink_x0 = 0, ink_y0 = 0, ink_w = 0, ink_h = 0;
+        if(s) {
+            // Crop to the real ink box. TTF_RenderUTF8_Blended includes the
+            // font's top bearing, so using s->w/s->h as the glyph box pushes
+            // every line down and makes CJK look thin.
+            int x0 = s->w, y0 = s->h, x1 = -1, y1 = -1;
+            const unsigned char* base = (const unsigned char*)s->pixels;
+            for(int y = 0; y < s->h; ++y) {
+                for(int x = 0; x < s->w; ++x) {
+                    Uint32 px = *(const Uint32*)(base + (size_t)y * s->pitch + (size_t)x * 4);
+                    Uint8 rr, gg, bb, aa;
+                    SDL_GetRGBA(px, s->format, &rr, &gg, &bb, &aa);
+                    if(aa > 8) {
+                        if(x < x0) x0 = x;
+                        if(x > x1) x1 = x;
+                        if(y < y0) y0 = y;
+                        if(y > y1) y1 = y;
+                    }
+                }
+            }
+            if(x1 >= x0 && y1 >= y0) {
+                ink_x0 = x0;
+                ink_y0 = y0;
+                ink_w = x1 - x0 + 1;
+                ink_h = y1 - y0 + 1;
+                if(ink_w > ZH_CELL - 2) ink_w = ZH_CELL - 2;
+                if(ink_h > ZH_CELL - 2) ink_h = ZH_CELL - 2;
+            }
+        }
+
+        int adv = 0;
+        if(TTF_GlyphMetrics(font, (Uint16)cp, NULL, NULL, NULL, NULL, &adv) != 0 || adv <= 0)
+            adv = ink_w > 0 ? ink_w : fontPx / 3;
+
+        const int cell_x = (slot % ZH_COLS) * ZH_CELL;
+        const int cell_y = (slot / ZH_COLS) * ZH_CELL;
+        // drawText computes v0 = gm.v + (ascent - maxy).  Place the ink so
+        // that it lands exactly at (cell_x, copy_y) in the atlas.
+        const int off = gi.font_ascent_ - ink_h;
+        const int copy_y = cell_y + (off > 0 ? off : 0);
+
+        if(s && ink_w > 0 && ink_h > 0) {
+            const unsigned char* base = (const unsigned char*)s->pixels;
+            for(int y = 0; y < ink_h; ++y) {
+                unsigned char* dst = &pixels[((copy_y + y) * W + cell_x) * 4];
+                for(int x = 0; x < ink_w; ++x) {
+                    Uint32 px = *(const Uint32*)(base + (size_t)(ink_y0 + y) * s->pitch
+                                                 + (size_t)(ink_x0 + x) * 4);
+                    Uint8 rr, gg, bb, aa;
+                    SDL_GetRGBA(px, s->format, &rr, &gg, &bb, &aa);
+                    dst[x * 4 + 0] = aa;   // shader samples mask.xxxx (R)
+                    dst[x * 4 + 1] = aa;
+                    dst[x * 4 + 2] = aa;
+                    dst[x * 4 + 3] = 255;
+                }
+            }
+            SDL_FreeSurface(s);
+        } else if(s) {
+            SDL_FreeSurface(s);
+        }
+
+        gosGlyphMetrics& gm = gi.glyphs_[slot];
+        gm.minx = 0; gm.maxx = ink_w; gm.miny = 0; gm.maxy = ink_h;
+        gm.advance = adv;
+        gm.valid = 1;
+        gm.u = (uint32_t)cell_x;
+        gm.v = (uint32_t)(copy_y - off);   // == cell_y once v0 offset is added
+        if(slot >= ascii_count)
+            gi.cp_map_[cp] = (uint32_t)slot;
+    }
+    TTF_CloseFont(font);
+
+    // 18-byte uncompressed 32-bit TGA, origin bottom-left (attrib = 0)
+    unsigned char hdr[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                             (unsigned char)(W & 0xFF), (unsigned char)(W >> 8),
+                             (unsigned char)(H & 0xFF), (unsigned char)(H >> 8),
+                             32, 0};
+    tga.assign(hdr, hdr + 18);
+    tga.reserve(18 + (size_t)W * H * 4);
+    for(int y = H - 1; y >= 0; --y) {
+        const unsigned char* row = &pixels[(size_t)y * W * 4];
+        for(int x = 0; x < W; ++x) {
+            tga.push_back(row[x * 4 + 2]); // B
+            tga.push_back(row[x * 4 + 1]); // G
+            tga.push_back(row[x * 4 + 0]); // R
+            tga.push_back(row[x * 4 + 3]); // A
+        }
+    }
+    if(getenv("MC2_ZH_DUMP")) {
+        FILE* dump = fopen("zh_atlas_dump.tga", "wb");
+        if(dump) {
+            fwrite(&tga[0], 1, tga.size(), dump);
+            fclose(dump);
+        }
+    }
+    SPEW(("ZH", "runtime atlas %dx%d, %d glyphs, %d cjk\n", W, H, total, extra));
+    return true;
+}
+
 gosFont* gosFont::load(const char* fontFile) {
 
     char fname[256];
     char dir[256];
     _splitpath(fontFile, NULL, dir, fname, NULL);
+
+    // MC2_ZH also switches to the CJK-enhanced atlases built by
+    // tools_zh/build_zh_font.py.  Without it the stock fonts are untouched.
+    char atlas_name[300];
+    const char* zh_env = getenv("MC2_ZH");
+    if(zh_env && *zh_env && strcmp(zh_env, "0") != 0)
+        S_snprintf(atlas_name, sizeof(atlas_name), "zh_%s", fname);
+    else
+        S_snprintf(atlas_name, sizeof(atlas_name), "%s", fname);
+
+    if(zh_env && *zh_env && strcmp(zh_env, "0") != 0) {
+        std::set<uint32_t> cps;
+        zhCollectDictionaryCodepoints(cps);
+        const char* ttf = getenv("MC2_ZH_FONT");
+        if(!ttf || !*ttf)
+            ttf = "C:/Windows/Fonts/msyhbd.ttc";   // bold: stock msyh is too thin at 8px UI scale
+        int px = 18;
+        const char* sz = getenv("MC2_ZH_SIZE");
+        if(sz && *sz)
+            px = atoi(sz);
+        if(px < 10 || px > 40)
+            px = 18;
+
+        std::vector<unsigned char> tga;
+        gosGlyphInfo dyn;
+        if(zhBuildRuntimeAtlas(ttf, px, cps, tga, dyn)) {
+            gosTexture* ptex = new gosTexture(gos_Texture_Alpha, NULL, 0,
+                                              tga.empty() ? NULL : &tga[0],
+                                              (DWORD)tga.size(), true);
+            if(ptex && ptex->createHardwareTexture()) {
+                gosFont* font = new gosFont();
+                font->tex_id_ = gos_GetRenderer()->addTexture(ptex);
+                font->gi_ = dyn;
+                font->font_name_ = new char[strlen(fname) + 1];
+                strcpy(font->font_name_, fname);
+                font->font_id_ = new char[strlen(fontFile) + 1];
+                strcpy(font->font_id_, fontFile);
+                return font;
+            }
+            delete ptex;
+        }
+    }
+
     const char* tex_ext = ".bmp";
     const char* glyph_ext = ".glyph";
-    
-	const size_t textureNameSize = strlen(fname) + sizeof('/') + strlen(dir) + strlen(tex_ext) + 1;
+
+    const size_t textureNameSize = strlen(atlas_name) + sizeof('/') + strlen(dir) + strlen(tex_ext) + 1;
     char* textureName = new char[textureNameSize];
 	memset(textureName, 0, textureNameSize);
 
-	const size_t glyphNameSize = strlen(fname) + sizeof('/') + strlen(dir) + strlen(glyph_ext) + 1;
+	const size_t glyphNameSize = strlen(atlas_name) + sizeof('/') + strlen(dir) + strlen(glyph_ext) + 1;
     char* glyphName = new char[glyphNameSize];
 	memset(glyphName, 0, glyphNameSize);
 
-    uint32_t formatted_len = S_snprintf(textureName, textureNameSize, "%s/%s%s", dir, fname, tex_ext);
+    uint32_t formatted_len = S_snprintf(textureName, textureNameSize, "%s/%s%s", dir, atlas_name, tex_ext);
 	gosASSERT(formatted_len <= textureNameSize - 1);
 
-    formatted_len = S_snprintf(glyphName, glyphNameSize, "%s/%s%s", dir, fname, glyph_ext);
+    formatted_len = S_snprintf(glyphName, glyphNameSize, "%s/%s%s", dir, atlas_name, glyph_ext);
 	gosASSERT(formatted_len <= glyphNameSize - 1);
 
     gosTexture* ptex = new gosTexture(gos_Texture_Alpha, textureName, 0, NULL, 0, false);
@@ -2819,12 +3155,24 @@ uint32_t gosFont::destroy(gosFont* font) {
     return rc;
 }
 
+int gosFont::glyphIndex(int c) const
+{
+    std::map<uint32_t, uint32_t>::const_iterator it = gi_.cp_map_.find((uint32_t)c);
+    if(it != gi_.cp_map_.end())
+        return (int)it->second;
+
+    int pos = c - (int)gi_.start_glyph_;
+    if(pos < 0 || pos >= (int)gi_.num_glyphs_)
+        return -1;
+    return pos;
+}
+
 void gosFont::getCharUV(int c, uint32_t* u, uint32_t* v) const {
 
     gosASSERT(u && v);
 
-    int32_t pos = c - gi_.start_glyph_;
-    if(pos < 0 || pos >= (int)gi_.num_glyphs_) {
+    int pos = glyphIndex(c);
+    if(pos < 0) {
         *u = *v = 0;
         return;
     }
@@ -2835,17 +3183,16 @@ void gosFont::getCharUV(int c, uint32_t* u, uint32_t* v) const {
 
 int gosFont::getCharAdvance(int c) const
 {
-    int pos = c - gi_.start_glyph_;
-    if(pos < 0 || pos >= (int)gi_.num_glyphs_) {
+    int pos = glyphIndex(c);
+    if(pos < 0)
         return getMaxCharWidth();
-    }
 
     return gi_.glyphs_[pos].advance;
 }
 
 const gosGlyphMetrics& gosFont::getGlyphMetrics(int c) const {
-    int pos = c - gi_.start_glyph_;
-    if(pos < 0 || pos >= (int)gi_.num_glyphs_)
+    int pos = glyphIndex(c);
+    if(pos < 0)
         pos = 0;
 
     return gi_.glyphs_[pos];
@@ -3493,16 +3840,19 @@ void __stdcall gos_TextStringLength( DWORD* Width, DWORD* Height, const char *fm
     int cur_width = 0;
     const char* txtptr = text;
 
-    while(*txtptr) {
-        if(*txtptr == '\n') {
+    const int total_len = (int)strlen(text);
+    int off = 0;
+    while(off < total_len) {
+        int step = 1;
+        const uint32_t cp = zhUtf8Next(text + off, total_len - off, step);
+        if(cp == '\n') {
             num_newlines++;
             max_width = max_width > cur_width ? max_width : cur_width;
             cur_width = 0;
         } else {
-            const int cw = font->getCharAdvance(*txtptr);
-            cur_width += cw;
+            cur_width += font->getCharAdvance((int)cp);
         }
-        txtptr++;
+        off += step;
     }
     max_width = max_width > cur_width ? max_width : cur_width;
 

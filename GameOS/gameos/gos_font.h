@@ -1,6 +1,9 @@
 #ifndef GOS_FONT_H
 #define GOS_FONT_H
 
+#include <map>
+#include <stdint.h>
+
 typedef struct {
     int32_t minx;
     int32_t maxx;
@@ -21,6 +24,9 @@ struct gosGlyphInfo {
     uint32_t max_advance_;
     uint32_t font_ascent_;
     uint32_t font_line_skip_;
+    // Optional CJK extension: codepoint -> glyph slot. Filled from the
+    // trailing ZHCMP block in a zh_*.glyph file; empty for stock fonts.
+    std::map<uint32_t, uint32_t> cp_map_;
 };
 
 bool gos_load_glyphs(const char* glyphFile, gosGlyphInfo& gi);

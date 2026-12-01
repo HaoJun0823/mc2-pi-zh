@@ -86,3 +86,4 @@ __pycache__/
 # (scripts/map_catalogue.py makes them in about a minute); maps.md is kept
 campaigns/maps.json
 campaigns/maps-logs/
+3rdparty/3rdparty.zip
