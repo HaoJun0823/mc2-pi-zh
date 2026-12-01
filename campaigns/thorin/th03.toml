@@ -1,0 +1,160 @@
+# th03, "The Ruins": Blucher attacks the militia's base in the university
+# ruins, 7 to 11 January 3063 (design.md, mission 3). On mc2_24's map: its
+# abandoned blocks are the ruins, and a tall ruined block is the militia's
+# command post. The lance holds the ruins' heart: the map's turrets (the
+# Guards' firebase, 320,960 and around) cover the ruins' south edge. The
+# Guards' sabotaged ammunition is played as green pilots throughout (dud
+# ammunition is a gap in the builder).
+
+[mission]
+id = "th03"
+name = "The Ruins"
+map = "mc2_24"
+drop_weight = 200
+resource_points = 22000
+summary = "Hold the ruins against Blucher's assault, and drive him off."
+briefing = """Blucher has found us. The Guards are coming for the base in the
+university ruins, and Blucher is leading them himself, in his Atlas.
+
+Hold the ruins. Our command post must not fall. Their first wave comes from
+the west; more will follow.
+
+Our friends inside the Guards have been busy with their ammunition. If it
+works, their second wave will find their guns are not what they should be.
+When that happens, push them hard."""
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = [1000, 2600]
+
+[[unit]]
+side = "player"
+unit = "Hunchback"
+pilot = "pmwchopper"
+at = [1200, 2900]
+
+[[unit]]
+side = "player"
+unit = "Wolfhound"
+pilot = "pmwflash"
+at = [800, 2400]
+
+[[unit]]
+side = "player"
+unit = "Enfield"
+pilot = "pmwdagger"
+at = [900, 2800]
+
+# the first wave, from the west; the whole assault carries the sabotaged
+# ammunition, so it fights as green
+[[unit]]
+side = "enemy"
+unit = "Bushwacker"
+skill = "green"
+at = 53
+group = "first"
+brain = "wave"
+release = "alarm"
+target = "alarm"
+
+[[unit]]
+side = "enemy"
+unit = "Enfield"
+skill = "green"
+at = 55
+group = "first"
+brain = "wave"
+release = "alarm"
+target = "alarm"
+
+[[unit]]
+side = "enemy"
+unit = "Starslayer"
+skill = "green"
+at = 56
+group = "first"
+brain = "wave"
+release = "alarm"
+target = "alarm"
+
+# the second wave, from the south-east
+[[unit]]
+side = "enemy"
+unit = "Zeus"
+skill = "green"
+at = 49
+group = "second"
+brain = "wave"
+release = "first"
+target = "alarm"
+
+# Blucher, with the second wave and the same sabotaged ammunition (green);
+# he withdraws when the wave is beaten
+[[unit]]
+side = "enemy"
+unit = "Atlas"
+skill = "green"
+at = 51
+group = "blucher"
+brain = "wave"
+release = "first"
+target = "alarm"
+withdraw = "second"
+exit = [4160, -2538]
+
+[[objective]]
+id = "alarm"
+title = "1. Take Positions in the Ruins"
+description = "Take positions around the command post."
+kind = "reach"
+area = [1000, 2600]
+radius = 400
+marker = false
+message = "Contact west! Here they come."
+
+[[objective]]
+id = "first"
+title = "2. Destroy the First Wave"
+description = "Destroy the Guards' first wave."
+kind = "destroy_units"
+units = "first"
+after = "alarm"
+reward = 25000
+message = "First wave down. Second wave and Blucher's Atlas from the south-east."
+
+[[objective]]
+id = "second"
+title = "3. Destroy the Second Wave"
+description = "Destroy the Guards' second wave."
+kind = "destroy_units"
+units = "second"
+after = "first"
+reward = 30000
+message = "Second wave down. Blucher is running."
+
+[[objective]]
+id = "blucher"
+title = "Drive Off Blucher"
+description = "Blucher's Atlas is destroyed or driven off."
+kind = "drive_off"
+units = "blucher"
+after = "first"
+secondary = true
+reward = 20000
+
+[[objective]]
+id = "hold"
+title = "Hold the Command Post"
+description = "The command post in the ruins must survive the assault."
+kind = "protect"
+building = "High Urban Abandoned"
+near = [1130, 2453]
+until = "second"
+secondary = true
+reward = 25000
+
+[purchase]
+mechs = ["urbanmech", "flea", "werewolf", "wolfhound", "hunchback", "bushwacker", "enfield", "jaegermech"]
+pilots = ["PMWFlash", "PMWChopper", "PMWHacksaw", "PMWDagger"]

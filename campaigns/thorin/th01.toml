@@ -1,0 +1,143 @@
+# th01, "Blind the Eye": the night the revolt begins, 8 December 3062
+# (design.md, mission 1). On mc2_16's map: its Sensor Control and a Sensor
+# Tower stand for the downlink station's control building and dish, near
+# the player's landing and clear of the map's turret clusters.
+
+[mission]
+id = "th01"
+name = "Blind the Eye"
+map = "mc2_16"
+drop_weight = 160
+resource_points = 20000
+summary = "Destroy the Guards' satellite downlink, then get out before the response force arrives."
+briefing = """Tonight the militia breaks the political prisoners out of Ecol City.
+Blucher must not see it coming.
+
+The Guards watch the whole district through a satellite downlink: a control
+building and a dish on the hills outside town. Take out the control
+building, then the dish, and Blucher is blind.
+
+A garrison lance guards the control building: deal with it first. Once the
+dish falls, expect a response force from the south. Do not stay to fight
+it: get back to the landing zone."""
+
+[[unit]]
+side = "player"
+unit = "Wolfhound"
+pilot = "pmwflash"
+at = 0
+
+[[unit]]
+side = "player"
+unit = "Hunchback"
+pilot = "pmwchopper"
+at = 1
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = 2
+
+# the station's garrison, next to the control building
+[[unit]]
+side = "enemy"
+unit = "Hollander"
+skill = "green"
+at = 9
+group = "garrison"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Starslayer"
+at = 6
+group = "garrison"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+at = 7
+group = "garrison"
+brain = "guard"
+
+# the response force, released when the dish falls
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+skill = "green"
+at = 16
+group = "response"
+brain = "wave"
+release = "dish"
+target = "extract"
+
+[[unit]]
+side = "enemy"
+unit = "Wolfhound"
+skill = "green"
+at = 15
+group = "response"
+brain = "wave"
+release = "dish"
+target = "extract"
+
+[[objective]]
+id = "garrison"
+title = "1. Destroy the Garrison"
+description = "Destroy the lance guarding the control building."
+kind = "destroy_units"
+units = "garrison"
+reward = 10000
+message = "Garrison down. Now the control building."
+
+[[objective]]
+id = "control"
+title = "2. Destroy the Uplink Control"
+description = "Destroy the downlink station's control building."
+kind = "destroy_building"
+building = "Sensor Control"
+near = [-4970, -3306]
+approach = [-4650, -3350]
+after = "garrison"
+reward = 20000
+message = "Control building down. Now the dish."
+
+[[objective]]
+id = "dish"
+title = "3. Destroy the Dish"
+description = "Destroy the satellite dish east of the station."
+kind = "destroy_building"
+building = "Sensor Tower"
+near = [-1514, -4757]
+approach = [-1514, -5100]
+after = "control"
+reward = 25000
+message = "The dish is down. Blucher is blind. Response force inbound: back to the landing zone."
+
+[[objective]]
+id = "extract"
+title = "4. Return to the Landing Zone"
+description = "Get back to the landing zone before the response force catches you."
+kind = "reach"
+area = [-4458, -5312]
+radius = 300
+after = "dish"
+reward = 15000
+message = "At the landing zone. Good work. Ecol City's prisoners are free."
+
+[[objective]]
+id = "response"
+title = "Destroy the Response Force"
+description = "Destroy the response force that comes after the dish falls."
+kind = "destroy_units"
+units = "response"
+after = "dish"
+secondary = true
+marker = false
+reward = 5000
+
+[purchase]
+mechs = ["urbanmech", "flea", "werewolf", "wolfhound", "hunchback", "bushwacker"]
+pilots = ["PMWFlash", "PMWChopper", "PMWHacksaw", "PMWDagger"]

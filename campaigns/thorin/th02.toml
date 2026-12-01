@@ -1,0 +1,196 @@
+# th02, "Payday": the raid on the LAAF payroll, 23 December 3062
+# (design.md, mission 2). On mc2_04's map: its road junction (the stock nav
+# point) is the ambush point, and its turrets stay with the Guards' base to
+# the west.
+
+[mission]
+id = "th02"
+name = "Payday"
+map = "mc2_04"
+drop_weight = 180
+resource_points = 20000
+summary = "Ambush the Guards' payroll convoy, capture the trucks, and get away before the quick-reaction lance arrives."
+briefing = """The Guards' payroll moves by road this week: three trucks of C-Bills
+from the spaceport to the garrison, with a light escort.
+
+Get to the road junction and wait for the escort. When the shooting starts
+the trucks will turn and run south: destroy the escort, then catch the
+trucks and capture them intact. That money goes to the people Blucher has
+been squeezing.
+
+The garrison keeps a quick-reaction lance on call. Once the trucks are
+ours, it will come: be back at the landing zone by then."""
+
+[[unit]]
+side = "player"
+unit = "Wolfhound"
+pilot = "pmwflash"
+at = 0
+
+[[unit]]
+side = "player"
+unit = "Hunchback"
+pilot = "pmwchopper"
+at = 1
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = 2
+
+# the payroll: three trucks, which run south out of the fight once the
+# shooting starts, and stop on the road home
+[[unit]]
+side = "enemy"
+unit = "CargoTruck"
+skill = "green"
+at = 28
+group = "payroll"
+brain = "convoy"
+release = "ambush"
+route = [[3392, -277]]
+
+[[unit]]
+side = "enemy"
+unit = "CargoTruck"
+skill = "green"
+at = 33
+group = "payroll"
+brain = "convoy"
+release = "ambush"
+route = [[3392, -277]]
+
+[[unit]]
+side = "enemy"
+unit = "CargoTruck"
+skill = "green"
+at = 35
+group = "payroll"
+brain = "convoy"
+release = "ambush"
+route = [[3392, -277]]
+
+# the escort, waiting at the road west of the junction
+[[unit]]
+side = "enemy"
+unit = "Wolfhound"
+skill = "green"
+at = 43
+group = "escort"
+brain = "wave"
+release = "ambush"
+target = "ambush"
+
+[[unit]]
+side = "enemy"
+unit = "Wolfhound"
+skill = "green"
+at = 36
+group = "escort"
+brain = "wave"
+release = "ambush"
+target = "ambush"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "green"
+at = 37
+group = "escort"
+brain = "wave"
+release = "ambush"
+target = "ambush"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+skill = "green"
+at = 38
+group = "escort"
+brain = "wave"
+release = "ambush"
+target = "ambush"
+
+# the quick-reaction lance, from the base, once the trucks are taken
+[[unit]]
+side = "enemy"
+unit = "Hollander"
+at = 40
+group = "qrf"
+brain = "wave"
+release = "payroll"
+target = "extract"
+
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+at = 41
+group = "qrf"
+brain = "wave"
+release = "payroll"
+target = "extract"
+
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+at = 5
+group = "qrf"
+brain = "wave"
+release = "payroll"
+target = "extract"
+
+[[objective]]
+id = "ambush"
+title = "1. Reach the Ambush Point"
+description = "Get to the road junction before the convoy."
+kind = "reach"
+area = [1898, 1173]
+radius = 300
+reward = 10000
+message = "In position. Convoy on the road."
+
+[[objective]]
+id = "escort"
+title = "2. Destroy the Escort"
+description = "Destroy the convoy's escort."
+kind = "destroy_units"
+units = "escort"
+after = "ambush"
+reward = 20000
+
+[[objective]]
+id = "payroll"
+title = "3. Capture the Payroll"
+description = "Capture all three payroll trucks. Do not destroy them."
+kind = "capture_units"
+units = "payroll"
+after = "ambush"
+reward = 30000
+message = "The payroll is ours. Quick-reaction lance moving: back to the landing zone."
+
+[[objective]]
+id = "extract"
+title = "4. Return to the Landing Zone"
+description = "Get back to the landing zone."
+kind = "reach"
+area = [4160, -3400]
+radius = 400
+after = "payroll"
+reward = 10000
+message = "Clear. Merry Christmas, Thorin."
+
+[[objective]]
+id = "qrf"
+title = "Destroy the Quick-Reaction Lance"
+description = "Destroy the lance that comes after the payroll."
+kind = "destroy_units"
+units = "qrf"
+after = "payroll"
+secondary = true
+marker = false
+reward = 10000
+
+[purchase]
+mechs = ["urbanmech", "flea", "werewolf", "wolfhound", "hunchback", "bushwacker", "enfield"]
+pilots = ["PMWFlash", "PMWChopper", "PMWHacksaw", "PMWDagger"]

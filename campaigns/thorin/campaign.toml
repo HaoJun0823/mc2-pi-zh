@@ -1,0 +1,23 @@
+# "Robin Hood of Thorin": the Thorin militia's revolt, December 3062 to
+# February 3063 (design.md). Built with scripts/build_campaign.py. Videos
+# come with the media; until then the groups play none.
+
+[campaign]
+id = "thorin"
+name = "Robin Hood of Thorin"
+cbills = 160000
+
+[[group]]
+missions = ["th01.toml"]
+
+[[group]]
+missions = ["th02.toml"]
+
+[[group]]
+missions = ["th03.toml"]
+
+[[group]]
+missions = ["th04.toml"]
+
+[[group]]
+missions = ["th05.toml"]

@@ -1,0 +1,159 @@
+# th05, "Trojan Horse": the militia lands in the Guards' own DropShips and
+# fights through Ecol City to Blucher's fort, 2 February 3063 (design.md,
+# mission 5, from the novel). On mc2_21's map: the player lands in the
+# south-west, by the city blocks; the walled base with its headquarters to
+# the north is Blucher's fort. The fight stays outside its walls: the fort's
+# gates open only for whoever holds their Gate Control, which the builder
+# cannot order yet, so Blucher's lance comes out through its own gates.
+
+[mission]
+id = "th05"
+name = "Trojan Horse"
+map = "mc2_21"
+drop_weight = 300
+resource_points = 26000
+summary = "Land in the Guards' own DropShips, fight through Ecol City to Blucher's fort, and make him surrender."
+briefing = """The Guards think their Second Battalion has come home. It has not:
+we are in those DropShips, in their colours.
+
+From the spaceport, push north through the streets to the open ground
+below Blucher's fort. His pickets are in the way: break them. When we reach
+the fort, Blucher will come out to fight, in his Atlas, with his command
+lance. Beat the lance, and he will run or he will give up.
+
+These are Thorin's streets. Keep the fighting out of the apartment blocks."""
+
+[[unit]]
+side = "player"
+unit = "Zeus"
+pilot = "pmwchopper"
+at = 0
+
+[[unit]]
+side = "player"
+unit = "Catapult"
+pilot = "pmwdagger"
+at = 1
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = 2
+
+[[unit]]
+side = "player"
+unit = "Enfield"
+pilot = "pmwflash"
+at = 3
+
+# the street pickets, in the open ground south of the fort
+[[unit]]
+side = "enemy"
+unit = "Wolfhound"
+at = [-3700, -4300]
+group = "pickets"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Harasser"
+at = [-3500, -4400]
+group = "pickets"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+at = [-3600, -4200]
+group = "pickets"
+brain = "guard"
+
+# Blucher's command lance, out of the fort once the militia reaches it
+[[unit]]
+side = "enemy"
+unit = "Highlander"
+skill = "veteran"
+at = 12
+group = "command"
+brain = "wave"
+release = "fort"
+target = "fort"
+
+[[unit]]
+side = "enemy"
+unit = "Catapult"
+skill = "veteran"
+at = 37
+group = "command"
+brain = "wave"
+release = "fort"
+target = "fort"
+
+# Blucher: when his lance falls he withdraws into the fort, and surrenders
+[[unit]]
+side = "enemy"
+unit = "Atlas"
+skill = "veteran"
+at = 11
+group = "blucher"
+brain = "wave"
+release = "fort"
+target = "fort"
+withdraw = "command"
+exit = [-5354, 1343]
+
+[[objective]]
+id = "pickets"
+title = "1. Break the Pickets"
+description = "Destroy the Guards' pickets in the streets south of the fort."
+kind = "destroy_units"
+units = "pickets"
+reward = 20000
+message = "Pickets down. On to the fort."
+
+[[objective]]
+id = "fort"
+title = "2. Reach the Fort"
+description = "Reach the open ground below Blucher's fort."
+kind = "reach"
+area = [-3600, -3700]
+radius = 300
+after = "pickets"
+reward = 10000
+message = "At the fort. Blucher's command lance is coming out."
+
+[[objective]]
+id = "command"
+title = "3. Defeat the Command Lance"
+description = "Destroy Blucher's command lance."
+kind = "destroy_units"
+units = "command"
+after = "fort"
+reward = 30000
+
+[[objective]]
+id = "blucher"
+title = "4. Defeat Blucher"
+description = "Blucher's Atlas is destroyed or gives up the fight."
+kind = "drive_off"
+units = "blucher"
+after = "fort"
+reward = 40000
+message = "Blucher is on the open channel. He's surrendering."
+
+[[objective]]
+id = "city"
+title = "Spare the City"
+description = "The apartment blocks by the spaceport must survive."
+kind = "protect"
+building = "Tall Apartments"
+near = [-3349, -5141]
+until = "blucher"
+secondary = true
+reward = 15000
+
+[purchase]
+mechs = ["urbanmech", "flea", "werewolf", "wolfhound", "hunchback", "bushwacker", "enfield", "jaegermech",
+         "starslayer", "catapult", "zeus"]
+pilots = ["PMWFlash", "PMWChopper", "PMWHacksaw", "PMWDagger"]

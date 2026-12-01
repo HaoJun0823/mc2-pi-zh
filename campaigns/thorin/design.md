@@ -150,6 +150,12 @@ surrender [FCW]. The user chose to play it (2026-12-01).
   the streets, the fort's guns, Blucher on an open channel, the surrender.
 - **Ending (narrated stills):** Blucher surrenders on 2 February 3063 and
   his troops leave the planet unarmed.
+- **As built (`th05.toml`, mc2_21):** the fight stays below the fort's
+  walls. Its gates open only for whoever holds their Gate Control (a
+  destroyed control locks them closed, `code/gate.cpp`), and the builder
+  cannot order a building capture yet, so Blucher's lance comes out to meet
+  the militia; the turret objective is dropped. Storming the fort is a
+  later step (a `capture_building` kind).
 
 ## Branching
 
@@ -191,14 +197,16 @@ fields three of the four, or swaps the UrbanMech for a Flea (150 t).
 
 | | Player (drop weight) | Enemy | Skill | Notes |
 |---|---|---|---|---|
-| 1 | 160 t | turrets + garrison 85 t + armour; then 85 t | regular, then green | a night raid; the response arrives after the dishes fall |
-| 2 | 180 t | escort 70 t + 4 armour; then 135 t | green, then regular | the waves arrive one at a time |
-| 3 | 200 t | 210 t, then 245 t with Blucher's Atlas | regular | even on paper; the sabotage tips it, and the ruins give cover |
-| 4 | 250 t | turrets + 200 t on duty + waves | veteran, regular | the player chooses the landing; the enemy is unready |
-| 5 | 300 t | 150 t at the port + armour; turrets; then 290 t with Blucher's Atlas | regular, then veteran | surprise at the port; the hardest fight at the fort |
+| 1 | 160 t | garrison 95 t + armour; then 85 t | green Hollander, regular; then green | a night raid; the response arrives after the dish falls |
+| 2 | 180 t | escort 70 t + 2 armour; then 145 t | green, then regular | the waves arrive one at a time |
+| 3 | 200 t | 155 t, then a Zeus and Blucher's Atlas | green throughout (the sabotage) | the ruins give cover; the map's turrets are south of the fight; the closest fight (one mech left standing under autoplay) |
+| 4 | 250 t | 145 t on duty; then 225 t | regular | the player chooses the landing; the enemy is unready |
+| 5 | 300 t | pickets 85 t + armour; then 155 t and Blucher's Atlas | regular, then veteran | the hardest fight, below the fort's walls |
 
 First mission easiest; each adds a new kind of objective (raid on
 buildings, convoy raid, defend and counter-attack, assault, street fight).
+Tuned 2026-12-01 against autoplay runs (`th01` to `th05` all checked; the
+test lance only fights what it is sent at, so a human has an easier time).
 
 ## What the build needs (gaps, for stage 5)
 

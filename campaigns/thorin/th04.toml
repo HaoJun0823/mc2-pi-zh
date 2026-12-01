@@ -1,0 +1,164 @@
+# th04, "Calenaton": the strike on the Second Battalion at Muphrid's
+# Calenaton Spaceport, 22 January 3063 (design.md, mission 4). On mc2_23's
+# map: its three Steiner DropShips stand on the landing field east of the
+# terminals; the map's turrets are far from the field.
+
+[mission]
+id = "th04"
+name = "Calenaton"
+map = "mc2_23"
+drop_weight = 250
+resource_points = 24000
+summary = "Land at Calenaton Spaceport, destroy one DropShip before it lifts, and beat the Second Battalion's response."
+briefing = """The Guards' Second Battalion is on Muphrid, about to lift for Thorin
+to reinforce Blucher. If it lands, the revolt is over.
+
+We land right on top of them at Calenaton Spaceport, by the terminals.
+Secure the landing field, then destroy one of their three DropShips before
+it can lift off: you have ten minutes. The other two we want intact.
+
+They are not ready for us. One lance is on duty by the DropShips; the rest
+will come at us in pieces. Beat them, and the battalion surrenders."""
+
+[[unit]]
+side = "player"
+unit = "Bushwacker"
+pilot = "pmwhacksaw"
+at = 47
+
+[[unit]]
+side = "player"
+unit = "Zeus"
+pilot = "pmwchopper"
+at = 48
+
+[[unit]]
+side = "player"
+unit = "Hunchback"
+pilot = "pmwdagger"
+at = 49
+
+[[unit]]
+side = "player"
+unit = "Enfield"
+pilot = "pmwflash"
+at = 50
+
+# the lance on duty by the DropShips
+[[unit]]
+side = "enemy"
+unit = "Bushwacker"
+at = 54
+group = "duty"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Hollander"
+at = 56
+group = "duty"
+brain = "guard"
+
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+at = 60
+group = "duty"
+brain = "guard"
+
+# the battalion's response, from the barracks north of the field
+[[unit]]
+side = "enemy"
+unit = "Zeus"
+at = 42
+group = "response"
+brain = "wave"
+release = "pads"
+target = "pads"
+
+[[unit]]
+side = "enemy"
+unit = "Hollander"
+at = 43
+group = "response"
+brain = "wave"
+release = "pads"
+target = "pads"
+
+[[unit]]
+side = "enemy"
+unit = "Hunchback"
+at = 44
+group = "response"
+brain = "wave"
+release = "pads"
+target = "pads"
+
+[[objective]]
+id = "pads"
+title = "1. Secure the Landing Field"
+description = "Move onto the landing field east of the terminals."
+kind = "reach"
+area = [2700, -3800]
+radius = 400
+reward = 15000
+message = "On the field. One DropShip is spooling up: take it down."
+
+[[objective]]
+id = "dropship"
+title = "2. Destroy the DropShip"
+description = "Destroy the DropShip at the east end of the field before it lifts off (ten minutes)."
+kind = "destroy_building"
+building = "Steiner Dropship"
+near = [4800, -4544]
+deadline = 600
+after = "pads"
+reward = 40000
+message = "The DropShip is down. It's not lifting anywhere."
+
+[[objective]]
+id = "response"
+title = "3. Defeat the Response"
+description = "Destroy the Second Battalion's response."
+kind = "destroy_units"
+units = "response"
+after = "pads"
+reward = 30000
+message = "The Second Battalion is asking for terms."
+
+[[objective]]
+id = "duty"
+title = "Destroy the Duty Lance"
+description = "Destroy the lance on duty by the DropShips."
+kind = "destroy_units"
+units = "duty"
+secondary = true
+marker = false
+reward = 15000
+
+[[objective]]
+id = "keep1"
+title = "Spare the West DropShip"
+description = "The DropShip at the west end of the field must survive: we need it."
+kind = "protect"
+building = "Steiner Dropship"
+near = [3776, -4544]
+until = "response"
+secondary = true
+reward = 10000
+
+[[objective]]
+id = "keep2"
+title = "Spare the North DropShip"
+description = "The DropShip at the north end of the field must survive: we need it."
+kind = "protect"
+building = "Steiner Dropship"
+near = [4288, -3136]
+until = "response"
+secondary = true
+reward = 10000
+
+[purchase]
+mechs = ["urbanmech", "flea", "werewolf", "wolfhound", "hunchback", "bushwacker", "enfield", "jaegermech",
+         "starslayer", "catapult"]
+pilots = ["PMWFlash", "PMWChopper", "PMWHacksaw", "PMWDagger"]
