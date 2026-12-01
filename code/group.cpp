@@ -408,11 +408,12 @@ void MoverGroup::sortMovers (long numMoversInGroup, MoverPtr* moverList, Stuff::
 // goals (calcMoveGoals) for movers[0..numMovers); each mover gets the slot of
 // the shape nearest it instead, on a free cell walkable from the stock goals,
 // or keeps its stock goal when there is none near its slot. Returns how many
-// movers got a slot.
+// movers got a slot. kKeepShape: the shape the group already stands in.
 
 long MoverGroup::calcFormationGoals (long kind, Stuff::Vector3D goal, long numMovers, MoverPtr* movers, Stuff::Vector3D* goalList) {
 
-	if ((numMovers < 2) || (numMovers > MAX_MOVERS) || (kind <= formation::kNone) || (kind >= formation::kCount))
+	const bool keepShape = (kind == formation::kKeepShape);
+	if ((numMovers < 2) || (numMovers > MAX_MOVERS) || (!keepShape && ((kind <= formation::kNone) || (kind >= formation::kCount))))
 		return(0);
 
 	formation::Point moverPos[MAX_MOVERS];
@@ -433,8 +434,16 @@ long MoverGroup::calcFormationGoals (long kind, Stuff::Vector3D goal, long numMo
 	const float spacing = 3.0f * Terrain::worldUnitsPerCell;
 	const formation::Point target = {goal.x, goal.y};
 	const formation::Point heading = {goal.x - centre.x, goal.y - centre.y};
-	formation::place((formation::Kind)kind, numMovers, target, heading, spacing, slotPos);
-	formation::assign(moverPos, slotPos, numMovers, slotOf);
+	if (keepShape) {
+		// each unit's own place, drawn in to 20 cells from the centre at most
+		formation::keepShape(moverPos, numMovers, target, 20.0f * Terrain::worldUnitsPerCell, slotPos);
+		for (long i = 0; i < numMovers; i++)
+			slotOf[i] = i;
+	}
+	else {
+		formation::place((formation::Kind)kind, numMovers, target, heading, spacing, slotPos);
+		formation::assign(moverPos, slotPos, numMovers, slotOf);
+	}
 
 	// walkable from the first stock goal (a passable cell the goal reaches),
 	// within the shape's size plus a few cells
@@ -471,12 +480,20 @@ long MoverGroup::calcFormationGoals (long kind, Stuff::Vector3D goal, long numMo
 		Stuff::Vector3D slot(slotPos[slotOf[i]].x, slotPos[slotOf[i]].y, 0.0f);
 		int row, col;
 		land->worldToCell(slot, row, col);
-		if (formation::nearestFreeCell(row, col, 3, isFree)) {
+		bool found = formation::nearestFreeCell(row, col, 3, isFree);
+		if (found)
+			placed++;
+		else {
+			// no free cell near its slot: the free cell nearest its stock goal,
+			// which another unit may already have been given
+			land->worldToCell(goalList[i], row, col);
+			found = formation::nearestFreeCell(row, col, 6, isFree);
+		}
+		if (found) {
 			takenRow[numTaken] = row;
 			takenCol[numTaken] = col;
 			numTaken++;
 			land->cellToWorld(row, col, goalList[i]);
-			placed++;
 		}
 	}
 	return(placed);

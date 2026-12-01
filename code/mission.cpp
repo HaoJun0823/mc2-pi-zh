@@ -1002,6 +1002,15 @@ static void vrPickWorld (MissionInterfaceManager *missionGui)
 	float best = 0.0f;
 	bool hit = vr_controls::rayHitsGround(o,d,vrGroundHeight,NULL,32.0f,8000.0f,best);
 	Stuff::Vector3D target(o[0] + best * d[0], o[1] + best * d[1], o[2] + best * d[2]);
+	// how far along the ray the pointer's dot is drawn: where it hit, except
+	// on a unit, where it is level with the unit's centre (the ray's nearest
+	// point to it), not on the pick sphere up to 7 m in front of it
+	float shown = best;
+	// the smallest unit sphere: a medium mech's (half of 10 to 12 m, times
+	// 1.2), about 7 m. Small units at their own size were hard to hit. The
+	// nearest sphere along the ray wins, so a big one does not hide a unit
+	// in front of it.
+	const float kMinPickRadius = 30.0f * 1.2f;
 	for (long i=0;i<ObjectManager->getNumMovers();i++)
 	{
 		MoverPtr mover = ObjectManager->getMover(i);
@@ -1020,9 +1029,10 @@ static void vrPickWorld (MissionInterfaceManager *missionGui)
 		{
 			const float lo[3] = {corner0.x, corner0.y, corner0.z};
 			const float hi[3] = {corner1.x, corner1.y, corner1.z};
-			// no smaller than the old vehicle sphere (about 3 m): small units
-			// stay easy to point at, and the aim point is the box's centre
-			vr_controls::boxPickSphere(lo,hi,12.0f * 1.2f,c,radius);
+			// no smaller than a mech's sphere (below): infantry, power armour
+			// and light vehicles are as easy to point at as a medium mech,
+			// and the aim point is still the box's centre
+			vr_controls::boxPickSphere(lo,hi,kMinPickRadius,c,radius);
 		}
 		else
 		{
@@ -1032,6 +1042,8 @@ static void vrPickWorld (MissionInterfaceManager *missionGui)
 			c[1] = position.y;
 			c[2] = position.z + halfHeight;
 			radius = halfHeight * 1.2f;
+			if (radius < kMinPickRadius)
+				radius = kMinPickRadius;
 		}
 		float distance = 0.0f;
 		if (vr_controls::rayHitsSphere(o,d,c,radius,distance) && (!hit || (distance < best)))
@@ -1039,6 +1051,8 @@ static void vrPickWorld (MissionInterfaceManager *missionGui)
 			hit = true;
 			best = distance;
 			target = Stuff::Vector3D(c[0],c[1],c[2]);
+			const float alongToCentre = (c[0] - o[0]) * d[0] + (c[1] - o[1]) * d[1] + (c[2] - o[2]) * d[2];
+			shown = (alongToCentre > distance) ? alongToCentre : distance;
 		}
 	}
 	// buildings: a ray meeting a wall must stop there, or the point it picks is
@@ -1060,6 +1074,7 @@ static void vrPickWorld (MissionInterfaceManager *missionGui)
 		{
 			hit = true;
 			best = distance;
+			shown = distance;
 			target = aimAt;
 		}
 	}
@@ -1083,7 +1098,7 @@ static void vrPickWorld (MissionInterfaceManager *missionGui)
 		return;
 	}
 	gos_SetVRWorldPointer(true,screen.x / Environment.screenWidth,screen.y / Environment.screenHeight,
-		best / unitsPerMetre);
+		shown / unitsPerMetre);
 	vrPickValid = true;
 	vrPickPoint = target;
 }

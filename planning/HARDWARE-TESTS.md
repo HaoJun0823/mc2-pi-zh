@@ -93,6 +93,20 @@ Renderers: **GL** is a desktop GL build (`MC2_GLES=OFF`), **GLES** a GLES build
 
 ## In the game (any PC with a display)
 
+- [ ] **Move in formation** (branch `formation-aim`, GL). Select a lance standing in
+      some shape, press the "fire from current position" button (or hold C) and click
+      the ground: the cursor is the move cursor, and each unit walks to its own place
+      around the click, the shape kept and not turned. A unit far from the rest comes
+      in to 20 cells of the centre. C over an enemy still attacks without moving, and
+      F (force fire) still fires at the ground.
+- [ ] **Called shots and their label** (branch `formation-aim`, GL). Select a mech with
+      a direct-fire weapon, hold keypad 8, 2, 5, 4 or 6 over an enemy mech: "Aim at
+      Head / Legs / Arms / Left Arm / Right Arm" shows in yellow above its health bar,
+      and goes when the key is let go; a click gives the aimed attack (the hit
+      location in `mc2.log` debug lines, or watch that part's damage). No label over a
+      vehicle or with only missiles selected (the cursor says no). Options' hot keys
+      and F1 list the two new arm keys.
+
 - [ ] **Mouse wheel on lists** (branch `ui-wheel-scroll`, GL): the wheel over a list
       with a scroll bar (mech lab, pilots, briefing text, encyclopedia, load and save,
       the options' hot keys) scrolls it the right way, an item at a time, and the
@@ -279,6 +293,35 @@ The interface only rests in a headset session, so no desktop run covers it.
       each is measured with `scripts/bench.sh` on the Pi before and after.
 
 ## On the Quest (VR, `future-features/VR-TABLETOP.md`)
+
+- [ ] **Omnitech missions with units waiting off the map** (#197). In MC2 Omnitech:
+      lasko11, finish the tower, gate and turret objectives and go to evac: the
+      enemy Bushwacker comes up from the bottom edge, and once it is dead Evac
+      completes even with allied units nearby. lasko10: all four mechs of the group
+      at the top edge come in (before, its Atlas and Bushwacker stayed off the map).
+      lasko5 plays as before (its truck now drives out from its original start too).
+- [ ] **Small units are easy to point at** (branch `formation-aim`). Infantry, power
+      armour and light vehicles take the pointer from about as far off as a medium
+      mech does (a 7 m sphere at least, from 3 m). Check that ground right beside a
+      small unit can still be clicked for a move a little further off, and that a unit
+      just behind another can still be picked. The pointer's dot sits on the unit, not
+      in the air in front of it.
+- [ ] **Drag select follows the hand** (branch `formation-aim`). In a mission, sweep the
+      pointer across the ground and pull the trigger as it moves, then drag: the box
+      is drawn on the ground from where the pull started and the beam follows the
+      hand (before, the beam often stayed on the first point and no box came, or the
+      pull did nothing). A quick pull without moving still selects one unit, and a pull
+      started over the panel still goes to the panel.
+
+- [ ] **Called shots on the left stick** (branch `formation-aim`). In a mission with a
+      mech selected: click the left stick in and hold it, push it up, down, left or
+      right: the pointer's dot turns yellow, and pointing at an enemy mech shows "Aim at
+      Head / Legs / Left Arm / Right Arm" above its bar; give the attack order on it
+      (grip in the default left/right mouse profile, trigger in the one-button one) for
+      the aimed attack. The map does not pan while the stick is clicked, nor when it is let
+      go still pushed, until it comes back to the centre. Clicked in without a push it
+      is force fire (F) as before. The direction holds as the thumb eases off or rolls
+      a little round, and does not flicker on a diagonal.
 
 - [ ] **Left stick pans the way you face** (PR #170).
       In a mission, turn your body (or head) to the side and then round, and

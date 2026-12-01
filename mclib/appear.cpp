@@ -109,6 +109,40 @@ void Appearance::drawTextHelp( char* text )
 {
 	drawTextHelp( text, SD_GREEN );
 }
+
+static const Appearance* calledShotOwner = NULL;
+static char calledShotText[64] = "";
+
+void Appearance::setCalledShot (const Appearance* who, const char* text)
+{
+	calledShotOwner = (text && text[0]) ? who : NULL;
+	snprintf(calledShotText, sizeof(calledShotText), "%s", calledShotOwner ? text : "");
+}
+
+//---------------------------------------------------------------------------
+// The called shot over the bars (drawBars' geometry), in yellow
+void Appearance::drawCalledShot (void)
+{
+	if ((this != calledShotOwner) || !eye)
+		return;
+	float x = (upperLeft.x + lowerRight.x) / 2.f;
+	float y = upperLeft.y;
+	if (!toEye(x, y))
+		return;
+
+	float scaleX, scaleY;
+	gos_GetEyeMarkerScale(&scaleX, &scaleY);
+	DWORD width, height;
+	gos_TextSetAttributes (gosFontHandle, 0, gosFontScale, false, true, false, false);
+	gos_TextStringLength(&width, &height, calledShotText);
+
+	Stuff::Vector4D at;
+	at.x = x - width / 2;
+	at.y = y - (8.0f + HEIGHT) * eye->getScaleFactor() * scaleY - 4.0f * scaleY - height;
+	at.z = width;
+	at.w = height;
+	globalFloatHelp->setFloatHelp(calledShotText, at, SD_YELLOW, SD_BLACK, 1.0f, true, false, false, false);
+}
 void Appearance::drawPilotName(char *text, unsigned long color )
 {
 	DWORD width, height;

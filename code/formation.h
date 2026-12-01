@@ -29,7 +29,10 @@ enum Kind
 	kDispersion,
 	kSmallCircle,
 	kLargeCircle,
-	kCount
+	kCount,
+	// not one of MC2X's: the group keeps the shape it stands in (keepShape),
+	// for a move given with "fire from current position" on
+	kKeepShape = kCount
 };
 
 // MC2X's HUD button ids
@@ -64,6 +67,13 @@ void place(Kind kind, int count, Point goal, Point heading, float spacing, Point
 // the closest mover and goal pair first, so units do not cross over each
 // other on the way.
 void assign(const Point* movers, const Point* goals, int count, int* slotOf);
+
+// A move in formation: each mover's goal, in mover order, is goal plus its
+// offset from the group's centre (the mean of movers), not turned. When the
+// farthest is more than maxRadius from the centre, every offset is scaled
+// down by the same factor so it is at maxRadius: a straggler across the map
+// does not keep its place out there.
+void keepShape(const Point* movers, int count, Point goal, float maxRadius, Point* out);
 
 // The free cell nearest (row, col) within maxRadius cells, written back, or
 // false when there is none. isFree(row, col) says whether a unit may stand

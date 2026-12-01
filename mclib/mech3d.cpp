@@ -2391,6 +2391,7 @@ long Mech3DAppearance::render (long depthFixup)
 			{
 				drawSelectBrackets(color);
 			}
+			drawCalledShot();	// when an aim key aims at this mech
 			if ((objectNameId != -1) && (selected & DRAW_TEXT) && !sensorLevel )
 			{
 				drawBars();

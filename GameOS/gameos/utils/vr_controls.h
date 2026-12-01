@@ -53,6 +53,17 @@ struct ClickHold {
 };
 void holdForClick(ClickHold& hold, float pull, float& u, float& v, float dragDistance = 0.05f);
 
+// Whether the game's world pick (pickValid) can take the pointer. A press
+// needs the window's alpha read at the pick to say no interface covers it
+// (alpha at most interfaceAlpha), or the click would go to the panel. That
+// read comes a frame or two late and counts only where it was taken
+// (alphaReadHere), so a pick that moves every frame never has one: a press
+// already held on the world (a drag), or a pull whose click hold started
+// on a checked pick, follows the pick without it: else the pointer stuck
+// where the trigger was pulled and no box was drawn, or the press was
+// ignored as the hand's wobble moved the pick off the read.
+bool worldPickUsable(bool pickValid, bool alphaReadHere, float alpha, float interfaceAlpha, bool heldOnWorld);
+
 // World picking (in the game's world: z up, any units). Where a ray from
 // origin along the unit vector dir first meets the ground: height(context,
 // x, y) is the ground's height there. Marches in steps of 'step' up to
@@ -137,6 +148,28 @@ int scrollSteps(StickScroll& scroll, float stickY, double seconds);
 // left); the stick (x right, y ahead) turns by it, then stretches so its
 // larger axis is the whole push (a part push pans at any heading).
 void headRelativeStick(const float stick[2], float headYaw, float game[2]);
+
+// Called shots on the left stick. Clicked in, it is force fire; clicked in
+// and pushed, it aims at a part of the mech clicked on next: up the head,
+// down the legs, left or right that arm. The larger axis wins; a direction
+// starts at a deflection of 0.5, then holds while its own push stays over 0.3
+// unless another is pushed 0.25 further, so it does not flicker as the thumb
+// eases or rolls round. panHeld: the stick pans nothing from its click until
+// it is let go and back within 0.3 of the centre, so letting go of a push
+// does not scroll the map.
+enum : int {
+    AIM_NONE = 0,
+    AIM_HEAD,
+    AIM_LEGS,
+    AIM_LEFT_ARM,
+    AIM_RIGHT_ARM,
+};
+struct StickAim {
+    int aim = AIM_NONE;
+    bool panHeld = false;
+};
+// The aim this frame, given whether the stick is clicked in and where it is.
+int stickAim(StickAim& state, bool clicked, const float stick[2]);
 
 // Press patterns on a tap button (one with no job while held): a click, a
 // double click (a second press within kDoubleClick seconds of a click's

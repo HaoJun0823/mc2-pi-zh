@@ -621,6 +621,8 @@ StringResRecord StringRecords[] = {
 	{ IDS_HOTKEY_NEW_GROUP, "Make Selection a New Group" },
 	{ IDS_GROUP_SELECTED, "Group %d" },
 	{ IDS_GROUP_MADE, "New group: %d" },
+	{ IDS_HOTKEY_AIM_LEFT_ARM, "Aim at Left Arm" },
+	{ IDS_HOTKEY_AIM_RIGHT_ARM, "Aim at Right Arm" },
 	{ IDS_COMPENCYCLO38, "undefined" },
 	{ IDS_HELP_COMP96, "UNDEFINED" },
 	{ IDS_GN_MAXIMUM, "MAXIMUM" },

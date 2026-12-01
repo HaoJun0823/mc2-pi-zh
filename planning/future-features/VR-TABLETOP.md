@@ -762,7 +762,15 @@ mouse and keyboard inside GameOS, so the game's input code is unchanged:
 - **Buttons** (remapped 2026-11-02, for what is used mid-fight; pointing at
   small HUD buttons is the slow part in a headset): held while the other hand
   clicks, B waypoints (Ctrl), X run (Space), Y jump (J), left stick click force
-  fire (F). Right stick click selects the visible units (E, on release);
+  fire (F). Left stick clicked in and pushed (2026-11-30,
+  `vr_controls::stickAim`): a called shot instead of force fire, up the head
+  (keypad 8), down the legs (2), left or right that arm (4, 6, new hotkeys);
+  the pointer's dot turns yellow and the mech pointed at shows "Aim at ..."
+  above its bar. While clicked, and until it is let go and centred, the left
+  stick does not pan. As with the group keys, the Quest sends the default keypad
+  keys, so rebinding the aim commands leaves the controller without them. A
+  formation move ("fire from current position" on) keeps the button lit, so
+  later moves keep formation too until an attack or Stop clears it. Right stick click selects the visible units (E, on release);
   double clicked it selects the next force group, held 0.5 s it makes the
   selection a new group, and with X held it selects the previous group
   (2026-11-13, `vr_controls::pressEvents` / `chordPress`, sending grave with

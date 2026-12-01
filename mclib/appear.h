@@ -204,6 +204,12 @@ class Appearance
 
 		void drawPilotName(char *text, unsigned long color ); // next line below drawTextHelp
 
+		//A called shot being aimed (the game's aim keys): text drawn above
+		//the bars of the one appearance aimed at, until set again. who is
+		//only compared, never used, so a stale one is harmless; NULL: none.
+		static void setCalledShot (const Appearance* who, const char* text);
+		void drawCalledShot (void);
+
 		
 		virtual bool recalcBounds (void)
 		{

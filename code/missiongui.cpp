@@ -104,6 +104,7 @@
 #include "forcegroupcycle.h"
 #include"mc2xunits.h"
 #include"utils/vr_eye.h"
+#include"formation.h"
 
 	static const char* terrainStr[NUM_TERRAIN_TYPES] = {
 			"Blue Water",	//MC_BLUEWATER_TYPE
@@ -350,7 +351,11 @@ MissionInterfaceManager::Command		MissionInterfaceManager::commands[MAX_COMMAND]
 		// kept last: hotkeys are saved by their index in this table
 		KEY_GRAVE,			-1, -1,						true,		&MissionInterfaceManager::selectNextForceGroup, 0, IDS_HOTKEY_NEXT_GROUP,
 		SHIFT | KEY_GRAVE,	-1, -1,						true,		&MissionInterfaceManager::selectPreviousForceGroup, 0, IDS_HOTKEY_PREVIOUS_GROUP,
-		CTRL | KEY_GRAVE,	-1, -1,						true,		&MissionInterfaceManager::makeNewForceGroup, 0, IDS_HOTKEY_NEW_GROUP
+		CTRL | KEY_GRAVE,	-1, -1,						true,		&MissionInterfaceManager::makeNewForceGroup, 0, IDS_HOTKEY_NEW_GROUP,
+		// called shots at one arm (the Quest's left stick, clicked in and
+		// pushed left or right, holds these)
+		KEY_NUMPAD4,		mState_DONT,  mState_AIMED_ATTACK_LOS,		false,		&MissionInterfaceManager::aimLeftArm, 0, IDS_HOTKEY_AIM_LEFT_ARM,
+		KEY_NUMPAD6,		mState_DONT,  mState_AIMED_ATTACK_LOS,		false,		&MissionInterfaceManager::aimRightArm, 0, IDS_HOTKEY_AIM_RIGHT_ARM
 
 };
 
@@ -491,6 +496,9 @@ void MissionInterfaceManager::update (void)
 
 	bForcedShot = false;
 	bAimedShot = false;
+	// no called shot label unless an aim key shows one again (also when a
+	// movie or the tutorial skips updateTarget below)
+	Appearance::setCalledShot( NULL, NULL );
 
 	if (eye && eye->inMovieMode)
 	{
@@ -2135,6 +2143,10 @@ int MissionInterfaceManager::fireFromCurrentPos()
 	if ( !controlGui.getFireFromCurrentPos() )
 		controlGui.toggleFireFromCurrentPos( );
 
+	// on the ground it is a move in formation (doMove, handleOrders), not a
+	// shot at the ground: F still fires there
+	if ( !target )
+		return 0;
 	return forceShot();
 }
 int MissionInterfaceManager::stopFireFromCurrentPos()
@@ -2252,7 +2264,10 @@ int MissionInterfaceManager::aimLeg()
 				return 1;		
 			}
 			else  if ( !commandClicked )// cursor already set above, however if in doubt 
+			{
+				showCalledShot( target, IDS_HOTKEY12 );		// "Aim at Legs" over it
 				return 1;
+			}
 			else
 			{
 				TacticalOrder tacOrder;
@@ -2326,7 +2341,10 @@ int MissionInterfaceManager::aimArm()
 			return 1;		
 		}
 		else // cursor already set above, however if in doubt 
+		{
+			showCalledShot( target, IDS_HOTKEY13 );		// "Aim at Arms" over it
 			return 1;
+		}
 	}
 	else
 	{
@@ -2373,7 +2391,10 @@ int MissionInterfaceManager::aimHead()
 				return 1;		
 			}
 			else // cursor already set above, however if in doubt 
+			{
+				showCalledShot( target, IDS_HOTKEY14 );		// "Aim at Head" over it
 				return 1;
+			}
 		}
 		else
 		{
@@ -2388,6 +2409,63 @@ int MissionInterfaceManager::aimHead()
 	}
 
 	return 0;
+}
+
+int MissionInterfaceManager::aimLeftArm()
+{
+	return aimOneArm( MECH_BODY_LOCATION_LARM );
+}
+
+int MissionInterfaceManager::aimRightArm()
+{
+	return aimOneArm( MECH_BODY_LOCATION_RARM );
+}
+
+// A called shot at one arm, as aimArm (which takes either) does it
+int MissionInterfaceManager::aimOneArm( long location )
+{
+	BattleMech* pMech = dynamic_cast<BattleMech*>(target);
+	if ( !pMech || (pMech->getMoveType() != MOVETYPE_GROUND) || !anySelectedWithoutAreaEffect()
+		|| (pMech->body[location].damageState == IS_DAMAGE_DESTROYED) )
+	{
+		userInput->setMouseCursor( mState_DONT );
+		return 1;
+	}
+
+	if ( !commandClicked )
+	{
+		showCalledShot( target, (location == MECH_BODY_LOCATION_LARM) ? IDS_HOTKEY_AIM_LEFT_ARM : IDS_HOTKEY_AIM_RIGHT_ARM );
+		return 1;
+	}
+
+	TacticalOrder tacOrder;
+	tacOrder.init(ORDER_ORIGIN_PLAYER, TACTICAL_ORDER_ATTACK_OBJECT);
+	tacOrder.targetWID = target->getWatchID();
+	tacOrder.attackParams.type = ATTACK_TO_DESTROY;
+	tacOrder.attackParams.method = ATTACKMETHOD_RANGED;
+	tacOrder.attackParams.pursue = controlGui.getFireFromCurrentPos() ? false : true;
+	tacOrder.attackParams.range = FIRERANGE_OPTIMAL;
+	tacOrder.moveParams.wayPath.mode[0] = controlGui.getWalk() ?  TRAVEL_MODE_SLOW : TRAVEL_MODE_FAST;
+	tacOrder.attackParams.aimLocation = location;
+	tacOrder.pack( NULL, NULL);
+	handleOrders( tacOrder );
+
+	soundSystem->playDigitalSample(BUTTON5);
+
+	bAimedShot = true;
+	return 1;
+}
+
+// The aim key's name (its hotkey line, "Aim at Head") over the mech it aims
+// at, for this frame: cleared again at the start of each update.
+void MissionInterfaceManager::showCalledShot( GameObject* aimedAt, int textId )
+{
+	if ( !aimedAt || !aimedAt->getAppearance() )
+		return;
+	char text[64];
+	if ( !cLoadStringIfFits( textId, text, sizeof( text ) ) )
+		return;
+	Appearance::setCalledShot( aimedAt->getAppearance(), text );
 }
 
 int MissionInterfaceManager::removeCommand()
@@ -2603,8 +2681,11 @@ int MissionInterfaceManager::handleOrders( TacticalOrder& order)
 				movers[numMovers++] = pMover;
 		}
 		MoverGroup::calcMoveGoals(order.getWayPoint(0), numMovers, moveGoals);
-		// wolfman-MC2X's formation, when its HUD's palette chose one
-		MoverGroup::calcFormationGoals(controlGui.getFormation(), order.getWayPoint(0), numMovers, movers, moveGoals);
+		// with "fire from current position" on, a move in formation (the
+		// group keeps its shape); else wolfman-MC2X's formation, when its
+		// HUD's palette chose one
+		long formationKind = controlGui.getFireFromCurrentPos() ? (long)formation::kKeepShape : controlGui.getFormation();
+		MoverGroup::calcFormationGoals(formationKind, order.getWayPoint(0), numMovers, movers, moveGoals);
 		isMoveOrder = true;
 	}
 
@@ -4233,9 +4314,10 @@ long MissionInterfaceManager::makeTargetCursor( bool lineOfSight, long moverCoun
 		{
 			if ( target->getObjectType()->getSubType() == BUILDING_SUBTYPE_LANDBRIDGE )
 			{
-				//Check if forcing fire or fire from current.  If so, shoot away.
-				if ( gos_GetKeyStatus( (gosEnum_KeyIndex)commands[FORCE_FIRE_KEY].key ) == KEY_HELD || 
-					 controlGui.getFireFromCurrentPos() )
+				//Check if forcing fire.  If so, shoot away.
+				// (fire from current position over a bridge is a move in
+				// formation across it, as over the ground: makeNoTargetCursor)
+				if ( gos_GetKeyStatus( (gosEnum_KeyIndex)commands[FORCE_FIRE_KEY].key ) == KEY_HELD )
 				{
 					target->setTargeted(true);
 				}
@@ -4364,12 +4446,13 @@ long MissionInterfaceManager::makeNoTargetCursor( bool passable, bool lineOfSigh
 	if ( !moverCount )
 		cursorType = mState_NORMAL;
 
-	if ( gos_GetKeyStatus( (gosEnum_KeyIndex)commands[FORCE_FIRE_KEY].key ) == KEY_HELD // not forcing fire
-				|| controlGui.getFireFromCurrentPos() )
+	// fire from current position over the ground is a move in formation
+	// (handleOrders), so it keeps the move cursor
+	if ( gos_GetKeyStatus( (gosEnum_KeyIndex)commands[FORCE_FIRE_KEY].key ) == KEY_HELD ) // forcing fire
 	{
 		return makeRangeCursor( lineOfSight );
 	}
-	
+
 
 	if ( !passable && !selectionIsHelicopters() )
 		cursorType = mState_DONT;

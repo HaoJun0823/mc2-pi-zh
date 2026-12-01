@@ -144,6 +144,15 @@ void holdForClick(ClickHold& hold, float pull, float& u, float& v, float dragDis
     v = hold.v;
 }
 
+bool worldPickUsable(bool pickValid, bool alphaReadHere, float alpha, float interfaceAlpha, bool heldOnWorld)
+{
+    if(!pickValid)
+        return false;
+    if(heldOnWorld)
+        return true;
+    return alphaReadHere && alpha <= interfaceAlpha;
+}
+
 bool rayHitsGround(const float origin[3], const float dir[3], float (*height)(void* context, float x, float y),
                    void* context, float step, float maxDistance, float& distance)
 {
@@ -295,6 +304,48 @@ uint32_t stickActions(const float leftStick[2], const float rightStick[2], uint3
     else if(ahead < 0)
         actions |= PAN_DOWN;
     return actions;
+}
+
+namespace {
+
+// how far the stick is pushed towards an aim's direction
+float aimPush(int aim, const float stick[2])
+{
+    switch(aim) {
+    case AIM_HEAD: return stick[1];
+    case AIM_LEGS: return -stick[1];
+    case AIM_LEFT_ARM: return -stick[0];
+    case AIM_RIGHT_ARM: return stick[0];
+    default: return 0.0f;
+    }
+}
+
+}
+
+int stickAim(StickAim& state, bool clicked, const float stick[2])
+{
+    const float kStart = 0.5f, kStop = 0.3f, kSwitch = 0.25f;
+    const float x = std::fabs(stick[0]), y = std::fabs(stick[1]);
+    if(!clicked) {
+        state.aim = AIM_NONE;
+        if(state.panHeld && x < kStop && y < kStop)
+            state.panHeld = false;
+        return AIM_NONE;
+    }
+    state.panHeld = true;
+
+    int best = AIM_NONE;
+    if(y >= x && y >= kStart)
+        best = stick[1] > 0.0f ? AIM_HEAD : AIM_LEGS;
+    else if(x > y && x >= kStart)
+        best = stick[0] > 0.0f ? AIM_RIGHT_ARM : AIM_LEFT_ARM;
+
+    const float own = aimPush(state.aim, stick);
+    if(state.aim != AIM_NONE && own >= kStop
+            && (best == AIM_NONE || aimPush(best, stick) < own + kSwitch))
+        return state.aim;
+    state.aim = best;
+    return best;
 }
 
 int scrollSteps(StickScroll& scroll, float stickY, double seconds)

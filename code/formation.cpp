@@ -222,4 +222,32 @@ void assign(const Point* movers, const Point* goals, int count, int* slotOf)
 	}
 }
 
+void keepShape(const Point* movers, int count, Point goal, float maxRadius, Point* out)
+{
+	if (count <= 0)
+		return;
+	Point c = { 0.f, 0.f };
+	for (int i = 0; i < count; i++)
+	{
+		c.x += movers[i].x;
+		c.y += movers[i].y;
+	}
+	c.x /= (float)count;
+	c.y /= (float)count;
+
+	float farthest = 0.f;
+	for (int i = 0; i < count; i++)
+	{
+		const float d = std::hypot(movers[i].x - c.x, movers[i].y - c.y);
+		if (d > farthest)
+			farthest = d;
+	}
+	const float scale = (farthest > maxRadius) ? maxRadius / farthest : 1.f;
+	for (int i = 0; i < count; i++)
+	{
+		out[i].x = goal.x + (movers[i].x - c.x) * scale;
+		out[i].y = goal.y + (movers[i].y - c.y) * scale;
+	}
+}
+
 }

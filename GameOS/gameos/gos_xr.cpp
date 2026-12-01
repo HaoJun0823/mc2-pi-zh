@@ -194,6 +194,9 @@ struct State {
     vr_controls::Chord chatChord;     // Y + right stick click: chat (Return)
     vr_controls::TapQueue taps;     // the keys those press, held until the game reads them
     uint32_t stickActions = 0;
+    // the left stick clicked in: force fire, or pushed, a called shot
+    // (numpad 8, 2, 4, 6: head, legs, left and right arm)
+    vr_controls::StickAim stickAim;
     vr_controls::StickScroll stickScroll;   // the right stick scrolling a list on the interface
     bool pointerHeld = false;       // a button went down with the pointer on a target
     uint32_t heldButtons = 0;       // the pointing hand's, as mouse button bits
@@ -220,6 +223,7 @@ struct State {
     // while the game has the controllers
     Image beamImage;
     Image dotImage;
+    Image aimDotImage;      // yellow: while the left stick aims a called shot
     bool pointerImagesReady = false;
     bool pointerVisible = false;
     float pointerX = 0.0f, pointerY = 0.0f;
@@ -834,7 +838,8 @@ void adjustHud(const float left[2])
 }
 
 // tap: a key a button event presses (vr_controls::currentTap), or nullptr
-void setKeys(uint32_t camera, const bool buttons[BUTTON_COUNT], const vr_controls::KeyTap* tap)
+// aim: vr_controls::stickAim's, AIM_NONE for none
+void setKeys(uint32_t camera, const bool buttons[BUTTON_COUNT], const vr_controls::KeyTap* tap, int aim)
 {
     using namespace vr_controls;
     // while a tap is down its Shift wins, so the camera keys pause: without
@@ -855,7 +860,12 @@ void setKeys(uint32_t camera, const bool buttons[BUTTON_COUNT], const vr_control
     // X stays up while it is the modifier of a chord
     input::setVirtualKey(SDL_SCANCODE_SPACE, orders && buttons[BUTTON_X] && !g.groupChord.modifierUsed);
     input::setVirtualKey(SDL_SCANCODE_J, orders && buttons[BUTTON_Y] && !g.chatChord.modifierUsed);
-    input::setVirtualKey(SDL_SCANCODE_F, orders && buttons[BUTTON_LEFT_STICK]);
+    // the left stick clicked in: force fire, or pushed, a called shot
+    input::setVirtualKey(SDL_SCANCODE_F, orders && buttons[BUTTON_LEFT_STICK] && aim == AIM_NONE);
+    input::setVirtualKey(SDL_SCANCODE_KP_8, orders && aim == AIM_HEAD);
+    input::setVirtualKey(SDL_SCANCODE_KP_2, orders && aim == AIM_LEGS);
+    input::setVirtualKey(SDL_SCANCODE_KP_4, orders && aim == AIM_LEFT_ARM);
+    input::setVirtualKey(SDL_SCANCODE_KP_6, orders && aim == AIM_RIGHT_ARM);
     // taps are queued only while a mission takes orders
     input::setVirtualKey(SDL_SCANCODE_E, tap && tap->key == SDL_SCANCODE_E);
     input::setVirtualKey(SDL_SCANCODE_GRAVE, tap && tap->key == SDL_SCANCODE_GRAVE);
@@ -880,7 +890,8 @@ void parkPointer()
 void releaseInput()
 {
     const bool none[BUTTON_COUNT] = {};
-    setKeys(0, none, nullptr);
+    setKeys(0, none, nullptr, vr_controls::AIM_NONE);
+    g.stickAim = vr_controls::StickAim();
     g.rightStickPress = vr_controls::PressPattern();
     g.groupChord = vr_controls::Chord();
     g.chatChord = vr_controls::Chord();
@@ -974,24 +985,9 @@ bool fillImage(Image& image, const std::vector<uint8_t>& rgba)
     return ok(xrReleaseSwapchainImage(image.swapchain, &release), "xrReleaseSwapchainImage") && waited;
 }
 
-// The pointer: a beam, soft at its edges, and a dot with a light centre
-// where the beam meets the quad.
-bool createPointerImages()
+// A dot of colour with a light centre, size pixels across.
+std::vector<uint8_t> dotPixels(const uint8_t colour[3], int dotSize)
 {
-    const uint8_t colour[3] = {140, 210, 255};
-    const int beamWidth = 8, beamHeight = 4, dotSize = 32;
-    if(!createImage(g.beamImage, beamWidth, beamHeight, false, "pointer beam", true)
-            || !createImage(g.dotImage, dotSize, dotSize, false, "pointer dot", true))
-        return false;
-
-    std::vector<uint8_t> beam((size_t)beamWidth * beamHeight * 4);
-    for(int y = 0; y < beamHeight; ++y)
-        for(int x = 0; x < beamWidth; ++x) {
-            const float across = 1.0f - std::fabs((x + 0.5f) - 0.5f * beamWidth) / (0.5f * beamWidth);
-            uint8_t* p = &beam[((size_t)y * beamWidth + x) * 4];
-            p[0] = colour[0]; p[1] = colour[1]; p[2] = colour[2];
-            p[3] = (uint8_t)(200.0f * across);
-        }
     std::vector<uint8_t> dot((size_t)dotSize * dotSize * 4);
     for(int y = 0; y < dotSize; ++y)
         for(int x = 0; x < dotSize; ++x) {
@@ -1003,7 +999,32 @@ bool createPointerImages()
                 p[c] = (uint8_t)(colour[c] + (255 - colour[c]) * centre);
             p[3] = (uint8_t)(255.0f * std::max(0.0f, std::min(1.0f, (1.0f - r) / 0.2f)));
         }
-    return fillImage(g.beamImage, beam) && fillImage(g.dotImage, dot);
+    return dot;
+}
+
+// The pointer: a beam, soft at its edges, and a dot with a light centre
+// where the beam meets the quad; the dot is yellow while a called shot is
+// aimed (the game's "Aim at" label is yellow too).
+bool createPointerImages()
+{
+    const uint8_t colour[3] = {140, 210, 255};
+    const uint8_t aimColour[3] = {255, 220, 0};
+    const int beamWidth = 8, beamHeight = 4, dotSize = 32;
+    if(!createImage(g.beamImage, beamWidth, beamHeight, false, "pointer beam", true)
+            || !createImage(g.dotImage, dotSize, dotSize, false, "pointer dot", true)
+            || !createImage(g.aimDotImage, dotSize, dotSize, false, "pointer dot, aiming", true))
+        return false;
+
+    std::vector<uint8_t> beam((size_t)beamWidth * beamHeight * 4);
+    for(int y = 0; y < beamHeight; ++y)
+        for(int x = 0; x < beamWidth; ++x) {
+            const float across = 1.0f - std::fabs((x + 0.5f) - 0.5f * beamWidth) / (0.5f * beamWidth);
+            uint8_t* p = &beam[((size_t)y * beamWidth + x) * 4];
+            p[0] = colour[0]; p[1] = colour[1]; p[2] = colour[2];
+            p[3] = (uint8_t)(200.0f * across);
+        }
+    return fillImage(g.beamImage, beam) && fillImage(g.dotImage, dotPixels(colour, dotSize))
+            && fillImage(g.aimDotImage, dotPixels(aimColour, dotSize));
 }
 
 bool createEyes()
@@ -1262,7 +1283,8 @@ int pointerLayers(XrCompositionLayerQuad& beam, XrCompositionLayerQuad& dot)
     if(!hit)
         return 1;
     memcpy(at.position, end, sizeof(at.position));
-    setLayer(dot, g.dotImage, at, dotSize, dotSize);
+    const bool aiming = g.stickAim.aim != vr_controls::AIM_NONE && g.ordersAge < kOrdersFrames;
+    setLayer(dot, aiming ? g.aimDotImage : g.dotImage, at, dotSize, dotSize);
     return 2;
 }
 
@@ -1790,6 +1812,8 @@ void pollInput()
     float left[2], right[2];
     stickInput(g.hands[0], left);
     stickInput(g.hands[1], right);
+    // the left stick clicked in and pushed: a called shot (setKeys)
+    const int stickAimed = vr_controls::stickAim(g.stickAim, buttons[BUTTON_LEFT_STICK], left);
 
     // A: the quad goes in front of the head; held, the sticks move it
     if(buttons[BUTTON_A] && !g.buttonDown[BUTTON_A]) {
@@ -1821,13 +1845,15 @@ void pollInput()
         // head the camera takes (gos_GetVRHead), so none on the tabletop or
         // with MC2_XR_FOLLOW=0, where the camera keeps its own heading, and
         // the one it holds through a click or a drag
-        float pan[2] = {left[0], left[1]};
+        // clicked in (force fire, a called shot), the left stick pans nothing
+        const float* panStick = g.stickAim.panHeld ? noStick : left;
+        float pan[2] = {panStick[0], panStick[1]};
         float headYaw = 0.0f;
         float head[4];
         const bool follows = gos_GetVRHead(head);
         if(follows) {
             headYaw = vr_controls::yawOf(head);
-            vr_controls::headRelativeStick(left, headYaw, pan);
+            vr_controls::headRelativeStick(panStick, headYaw, pan);
         }
         const uint32_t before = g.stickActions;
         g.stickActions = vr_controls::stickActions(pan, g.stickScroll.direction != 0 ? noStick : right,
@@ -1886,7 +1912,7 @@ void pollInput()
         if(chat)
             push(SDL_SCANCODE_RETURN, false, false);    // chat
     }
-    setKeys(g.stickActions, buttons, vr_controls::currentTap(g.taps, input::keyboardSamples()));
+    setKeys(g.stickActions, buttons, vr_controls::currentTap(g.taps, input::keyboardSamples()), stickAimed);
     g.pointerVisible = true;
 
     // the pointer: on the interface where the pointing hand's ray meets the
@@ -1917,10 +1943,18 @@ void pollInput()
     // the world pick, where the window's alpha read there says no interface
     // covers it on the game's screen (the click would go to the panel). The
     // alpha comes a frame or two late: until it is read near this point, the
-    // pick is not clickable
+    // pick is not clickable. A press held on the world (a drag) follows the
+    // pick without it (vr_controls::worldPickUsable), and so does a pull
+    // whose click hold started there: the hold began on a checked point and
+    // the click goes to it, while the hand's wobble moves the live pick. That
+    // pull may already be a drag (moved past the hold) before the trigger is
+    // far enough down to press: a sweep started on a checked point too
     const bool alphaHere = std::fabs(g.worldX - g.worldAlphaX) < kAlphaNear
             && std::fabs(g.worldY - g.worldAlphaY) < kAlphaNear;
-    if(target == TARGET_WORLD && g.worldValid && alphaHere && g.worldAlpha <= kInterfaceAlpha) {
+    const bool heldOnWorld = target == TARGET_WORLD
+            && ((g.pointerHeld && g.pressTarget == TARGET_WORLD) || g.clickHold.holding || g.clickHold.dragging);
+    if(target == TARGET_WORLD
+            && vr_controls::worldPickUsable(g.worldValid, alphaHere, g.worldAlpha, kInterfaceAlpha, heldOnWorld)) {
         u = g.worldX;
         v = g.worldY;
         valid = true;
@@ -2002,7 +2036,7 @@ void setWorldPointer(bool valid, float x, float y, float metres)
 
 void shutdown()
 {
-    Image* images[] = {&g.quad, &g.eyes[0], &g.eyes[1], &g.beamImage, &g.dotImage};
+    Image* images[] = {&g.quad, &g.eyes[0], &g.eyes[1], &g.beamImage, &g.dotImage, &g.aimDotImage};
     for(Image* image : images) {
         if(image->fbo)
             glDeleteFramebuffers(1, &image->fbo);
