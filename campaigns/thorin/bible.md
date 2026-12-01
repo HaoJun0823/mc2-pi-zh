@@ -1,10 +1,16 @@
 # Thorin, 3062 to 3063: setting bible
 
 Stage 2 of the campaign pipeline (`planning/future-features/MISSION-AUTHORING.md`).
-Facts are paraphrased from Sarna (links at the end), which in turn
-summarises the sourcebook *The FedCom Civil War*; nothing here is copied
-text. Where Sarna is thin or disagrees with itself, this file says so, and
-anything invented for the game is marked **(invented)**.
+Facts are paraphrased, never copied, from two sources:
+
+- **[FCW]** *The FedCom Civil War* sourcebook (FanPro, 2002), pp. 34-35,
+  "Flashpoint: Thorin", in the user's collection (`sources.md`). This is the
+  primary source; where Sarna differs, it wins.
+- **[Sarna]** the Sarna wiki (links at the end), which adds detail from the
+  novels *Roar of Honor* and *By Blood Betrayed*. Those novels are not in the
+  user's collection, so Sarna-only facts are marked and unchecked.
+
+Anything invented for the game is marked **(invented)**.
 
 ## The war in one paragraph
 
@@ -16,78 +22,83 @@ own militias. Thorin is one of those.
 
 ## Place: Thorin
 
+- **Where:** in the Lyran Alliance's Freedom Theater, a few light years from
+  Terra, close to the Federated Suns, the Draconis Combine and the Free
+  Worlds League. A mix of nationalities, and by 3062 gripped by discontent
+  [FCW].
 - **The planet:** Terran-like, about 74% water, heavy woodland, strong winds
-  in the lower atmosphere, hot at the equator (about 40 C).
-- **Olympus**, the northern continent: heavy industry and the cities.
-  - **Ecol City**, the capital.
-  - **Kendal** and **Opal City**, industrial towns.
-  - **Lake Gauley**, a reservoir.
-  - **Remmington Forest**, which holds the overgrown ruins of the
-    **University of Thorin**.
-- **Freda**, the southern continent: farmland.
-- **Muphrid**, the neighbouring system, garrisoned by the rest of the same
-  Lyran regiment.
+  in the lower atmosphere, hot at the equator (about 40 C) [Sarna].
+- **Ecol City**, the planetary capital: Blucher's seat of power, under an
+  aerospace fighter umbrella [FCW].
+- **The Remington Forest** (Sarna spells it Remmington), and in it the
+  ancient ruins of the Star League-era **Thorin University**: Christifori's
+  hidden base [FCW].
+- **Satellite downlink stations**: the ground end of Blucher's satellite
+  surveillance network [FCW].
+- Olympus, the northern continent (industry, cities: Kendal, Opal City,
+  Lake Gauley), and Freda, the southern farmland [Sarna].
+- **Muphrid**, one jump away: the other two Guards battalions; its
+  **Calenaton Spaceport** [FCW].
 
 **Stock maps that fit** (from the map textures in `campaigns/maps.md`):
-- Olympus forest and towns: temperate maps mc2_04, mc2_07, mc2_12, mc2_22.
-- The ruins in the forest: dark forest maps mc2_19, mc2_21, mc2_23, or the
-  rocky ruin grid of mc2_16.
-- Ecol City and the industrial towns: the base and city maps mc2_08,
-  mc2_11, mc2_24.
-- Thorin has no snow or desert on the record, so the campaign avoids
-  mc2_01, mc2_06, mc2_09 and mc2_18.
+- Thorin's woods and towns: temperate maps mc2_04, mc2_07, mc2_12, mc2_22.
+- The university ruins in the forest: dark forest maps mc2_19, mc2_21,
+  mc2_23, or the rocky ruin grid of mc2_16.
+- Calenaton Spaceport, a downlink station, Ecol City: base and city maps
+  mc2_08, mc2_11, mc2_24.
+- No snow or desert on the record, so the campaign avoids mc2_01, mc2_06,
+  mc2_09 and mc2_18.
 
-## Time
+## Time [FCW unless marked]
 
 | Date | Event |
 |---|---|
-| Nov 3062 | Bombings on Thorin; Colonel Blucher's garrison makes mass arrests, and Guards personnel kill a journalist |
-| 8 Dec 3062 | Leftenant-Colonel Archer Christifori resigns his commission and takes the Thorin Militia into revolt |
-| Dec 3062 | The militia's first strike: a raid on the garrison's payroll, which the local media make into a Robin Hood story |
-| Jan 3063 | Blucher nearly traps the militia in the University of Thorin ruins; it escapes |
-| Jan 3063 | Thomas Sherwood learns that the Muphrid battalion is coming to reinforce Blucher; the militia ambushes it on Muphrid |
-| Late Jan 3063 | The militia returns to Thorin posing as that battalion, and springs an ambush on Blucher |
-| 2 Feb 3063 | After a chase through Ecol City, Blucher surrenders |
-| After | Victor recognises the militia as the First Thorin Regiment, "Archer's Avengers"; it fights on (Odessa, April 3063) |
+| Mid-3062 | Nondi Steiner sends regular units into the restless Freedom Theater: one battalion of the Fifteenth Arcturan Guards to Thorin, the other two to Muphrid |
+| Nov 3062 | Terrorist bombings and rounds of arrests; the Guards take over internal security and round up protesters and suspected Davion collaborators. Guards personnel kill a prominent journalist and activist, the sister of Archer Christifori ([Sarna]: Andrea, killed by Luther Fisk). After more bombings, Blucher activates the Thorin militia under his own command |
+| 8 Dec 3062 | After Victor's broadcast, Leutnant-Colonel Christifori, the militia's commander, goes rogue and takes much of the militia with him. As a diversion he frees Thorin's political prisoners from detention in Ecol City, then moves his force out of Blucher's reach |
+| Dec 3062 | A month of small raids to keep Blucher off guard, and work with the protest cells. A much-publicised raid on an LAAF payroll: Christifori gives the proceeds to Thorin's people, and becomes a legend. A terrorist group then attacks military and civilian targets alike; his reputation survives it |
+| First week of Jan 3063 | Blucher tracks him to the university ruins and assaults the base. Warned by militia turncoats inside the Guards, Christifori has sabotaged Blucher's ammunition: the Guards' missiles and autocannon rounds are duds. Blucher retreats and leaves almost half his BattleMechs behind as salvage, but the militia is bloodied too |
+| Jan 3063 | Neither side can fight. Blucher holds Ecol City and orders the Guards' Second Battalion from Muphrid to Thorin. The militia has already destroyed two of the satellite downlink stations |
+| Jan 3063 | Warned by his spies, Christifori takes a strike team on his own company's DropShips to Muphrid, lands almost on top of the Second Battalion at Calenaton Spaceport, destroys one of its three DropShips, and the battalion surrenders |
+| About two weeks later | The Trojan Horse: Christifori returns to Thorin in the Second Battalion's other two DropShips and lands on Blucher |
+| 2 Feb 3063 | Blucher surrenders. Terms: the Third Battalion leaves Muphrid; Blucher's troops give up their arms and may leave Thorin. Most go with Blucher to Muphrid, join the Third Battalion, and the remains of the regiment move to Lyons |
+| After | Victor recognises the militia as the First Thorin Regiment, "Archer's Avengers" [Sarna]; Odessa follows in April 3063 [Sarna] |
 
 ## Factions
 
 ### The Thorin Militia (the player's side, for Victor)
 
-- An understrength battalion, fighting as an insurgency: raids, ambushes,
-  deception, the local population and media on its side.
-- Equipment **(invented, from era plausibility)**: whatever a Lyran
-  planetary militia had. Light and medium mechs, older designs, armour.
-- Company commanders later in 3063 include Harry Hogan, Alice Getts, John
-  Kraff (the Muphrid Rangers) and Thomas Sherwood (the Sherwood Foresters).
+- Christifori takes "much of" the militia: an understrength BattleMech
+  battalion [FCW], fighting as an insurgency: raids, ambushes, deception,
+  the protest cells and the population on its side.
+- Christifori's transport company gives it DropShips [FCW].
+- Equipment **(invented, from era plausibility)**: a Lyran planetary
+  militia's light and medium mechs, older designs and armour; after the
+  ruins, Guards salvage.
 
 ### The Fifteenth Arcturan Guards (the enemy, for Katherine)
 
-- A Lyran front-line regiment.
-- One battalion on Thorin under **Colonel Felix Blucher**; the other two on
-  Muphrid. Sarna does not agree which battalion reinforced Blucher (one page
-  says the Second, the planet page only "the Muphrid garrison").
-- Better equipped than the militia: Lyran heavies and the newest Lyran
-  lights.
+- A Lyran regular regiment. One battalion on Thorin under **Colonel Felix
+  Blucher**; the Second and Third Battalions on Muphrid [FCW].
+- Better equipped than the militia: Lyran heavies and the newest lights
+  **(invented, from era plausibility)**.
 
 ## People
 
-| Person | Side | Role in the campaign | Facts (Sarna) | Invented |
+| Person | Side | Facts | Role in the campaign | Invented |
 |---|---|---|---|---|
-| Archer Christifori | Militia | The player's commander; the voice of most briefings | Leftenant-Colonel; resigned 8 Dec 3062; his sister Andrea was murdered by Luther Fisk, whose sentence was commuted; pilots a modified Penetrator named *Katya* | His exact words; he stays off the battlefield in this campaign (no Penetrator in the game) |
-| Katya Chaffee | Militia | Christifori's confidant; intelligence voice | Freed from jail by Christifori | Her voice and briefings |
-| Anton Gramash | Militia | Intelligence | Intelligence officer | |
-| Thomas Sherwood | Militia | The spy whose report sets up the finale | Spy; later commands the Sherwood Foresters | |
-| Darius Hopkins | Militia | Christifori's officer | Killed on Odessa, April 3063 (after this campaign) | |
-| Colonel Felix Blucher | Guards | The rival: hunts the militia all campaign, heard on intercepted channels, surrenders at the end | Commands the Guards battalion on Thorin; surrenders 2 Feb 3063 | His voice, his command mech (Cyclops), his lines |
-| Luther Fisk | Guards side | The personal villain: Andrea Christifori's murderer, met in the finale | Murdered Andrea Christifori; sentence commuted; pilots a Salamander | That he fights in Ecol City; his Zeus (no Salamander in the game) |
-| The player's lance | Militia | Flash, Chopper, Hacksaw and the player | | **Invented**: stock MC2 pilots, recast as Thorin militia; their looks are fixed in `campaigns/testbed/media/looks.txt` |
+| Archer Christifori | Militia | Leutnant-Colonel, commander of the Thorin Militia; Clan War hero; owns Thorin's largest private interstellar transport company; brother of the slain journalist [FCW]. Pilots a modified Penetrator named *Katya* [Sarna] | The player's commander; the voice of most briefings | His words; stays off the battlefield (the game has no Penetrator) |
+| Colonel Felix Blucher | Guards | Commands the battalion on Thorin; activates and then loses the militia; leads the assault on the ruins; surrenders 2 Feb 3063 [FCW] | The rival: heard on intercepted channels; in mission 2 on the field, and he gets away | His voice, his command mech (Cyclops), his lines |
+| Katya Chaffee | Militia | Christifori's confidant, freed from jail by him [Sarna] | Intelligence voice | Her words |
+| Thomas Sherwood | Militia | Spy; later commands the Sherwood Foresters [Sarna] | The spy whose report sets up the finale | |
+| Luther Fisk | Guards side | Murdered Andrea Christifori; his sentence commuted; pilots a Salamander [Sarna] (not in [FCW]) | Optional: a personal villain | Any battlefield appearance; his mech (Zeus) |
+| The player's lance | Militia | | Flash, Chopper, Hacksaw and the player | **(invented)**: stock MC2 pilots recast as Thorin militia (the user's choice, 2026-12-01); looks in `campaigns/testbed/media/looks.txt` |
 
 ## Units mapped to the game
 
 The game has 30 mechs and about 30 vehicles (`scripts/build_mission.py`'s
 unit table, from the stock missions). Era and faction fit, from Sarna where
-it says, otherwise from general knowledge (marked *gk*):
+it says, otherwise general knowledge (marked *gk*):
 
 | Game unit | Tons | Price | Fits | Use here |
 |---|---|---|---|---|
@@ -102,38 +113,40 @@ it says, otherwise from general knowledge (marked *gk*):
 | Bushwacker | 55 | 54,550 | Lyran (TharHes, 3053); almost every front-line unit of both halves | Both sides |
 | JagerMech | 65 | 48,400 | Davion classic, also in ex-FedCom Lyran units (*gk*) | Militia fire support |
 | Catapult | 65 | 121,050 | Widespread (*gk*) | Guards fire support |
-| Zeus | 80 | 83,600 | Lyran signature (Defiance) | Guards; Fisk's mech |
+| Zeus | 80 | 83,600 | Lyran signature (Defiance) | Guards |
 | Cyclops | 90 | 92,900 | Traditional Lyran command mech (*gk*) | Blucher's command mech |
-| Highlander | 90 | 163,150 | Lyran FedCom units before and during the war | Guards heavy, finale |
-| Atlas | 100 | 280,200 | Both sides, commanders (*gk*) | Not used (too big for a raid campaign) |
+| Highlander | 90 | 163,150 | Lyran FedCom units before and during the war | Guards heavy |
+| Atlas | 100 | 280,200 | Both sides, commanders (*gk*) | Not used |
 | Raven, Sha Yu, Lao Hu, Menshen, Shootist, Anubis | | | Capellan, Combine, Com Guard or new FedSuns designs | Not used |
 | Clan OmniMechs (Mad Cat, Ryoken, Thor, Vulture, Shadow Cat, Blood Asp) | | | Rare salvage only | Not used |
 | Harasser, ArmoredCar, APC, Hetzer, Partisan, Hunter, LRMC | | | Generic armour | Guards and militia armour |
-| CargoTruck, Truck, FuelTruck, Jeep | | | Generic | The payroll convoy; civilians |
+| CargoTruck, Truck, FuelTruck, Jeep, MobileHQ | | | Generic | The payroll convoy; Blucher's field HQ |
 
-Gaps: no Penetrator (Christifori) or Salamander (Fisk) in the game; the
-stand-ins are named above. Battle Value per variant is not yet recorded
-(stage 2's last checklist item); the design uses tonnage and price for now.
+Gaps: no Penetrator (Christifori) or Salamander (Fisk) in the game. Battle
+Value per variant is not yet recorded (stage 2's last checklist item); the
+design uses tonnage and price for now.
 
 ## Tone and themes
 
-- An insurgency with public support: hit and run, not stand-up fights,
-  until the end.
-- Personal stakes under the political ones: Christifori's sister, and Fisk.
-- Deception as a weapon: the payroll raid made into a legend, and the
-  false-colours return.
-- The enemy is not monstrous: Blucher is a professional doing an ugly job,
-  and he surrenders rather than burn the capital.
+- An insurgency with public support: hit and run, not stand-up fights.
+- A popular hero: the payroll goes to the people, not the militia.
+- Deception and intelligence win it: turncoats, sabotaged ammunition,
+  blinded satellites, a Trojan Horse.
+- The enemy is professional, not monstrous: Blucher surrenders when the
+  situation is hopeless, and his troops walk away.
+- Under the politics, a family wound: the journalist was Christifori's
+  sister.
 
 ## Sources
 
+- [FCW] *The FedCom Civil War*, FanPro 2002, pp. 34-35 (Flashpoint: Thorin).
 - https://www.sarna.net/wiki/Thorin
 - https://www.sarna.net/wiki/Archer_Christifori
 - https://www.sarna.net/wiki/Archer%27s_Avengers
 - https://www.sarna.net/wiki/FedCom_Civil_War
-- Per-mech pages for the fit column: Wolfhound, Bushwacker, Enfield, Flea,
-  Hollander, Highlander, Cyclops, Starslayer, Werewolf (BattleMech), on
-  https://www.sarna.net/wiki/
-- Behind Sarna: *The FedCom Civil War* (Catalyst / FanPro sourcebook), not
-  read directly. If the user has it as a PDF, the dates and orders of battle
-  above should be checked against it.
+- Per-mech pages for the fit column, on https://www.sarna.net/wiki/
+  (Wolfhound, Bushwacker, Enfield, Flea, Hollander, Highlander, Cyclops,
+  Starslayer, Werewolf (BattleMech)).
+- Not checked: the novels *Roar of Honor* and *By Blood Betrayed*; the
+  deployment tables (FCW p. 181 on), too small to read at the scan's
+  resolution.

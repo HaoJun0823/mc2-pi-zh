@@ -207,20 +207,25 @@ catalogue and mission builder (PR #198, #199, #200). Tick an item only when
 it ran end to end, and say where.
 
 **1. Sources**
-- [ ] Where the user's collection lives, and in what formats
+- [x] Where the user's collection lives, and in what formats
+      (`campaigns/sources.md`: sourcebook PDFs, some scanned; novels as epub)
 - [ ] Index it (and Sarna lookups) so later stages cite page and source.
-      Sarna lookups done once by a research agent for Thorin (2026-11-30):
-      three candidate engagements, a recommendation, mech era fit
+      Done by hand for Thorin: a research agent read Sarna (2026-11-30),
+      then the sourcebook's own pages were read (FCW pp. 34-35). Still to
+      do: a searchable index of the scanned books (needs OCR)
 - [x] Copyright rule applied: facts and structure only, paraphrased, cited
       (`campaigns/thorin/bible.md`)
 
 **2. Setting bible**
 - [x] Bible format (`bible.md`) written and tried on one real conflict:
-      Thorin, Dec 3062 to Feb 3063 (FedCom Civil War), from Sarna
+      Thorin, Dec 3062 to Feb 3063 (FedCom Civil War)
 - [x] Canon units mapped to the available profiles and variants, gaps listed
       (no Penetrator or Salamander; stand-ins named)
 - [ ] Battle Value for each variant, from the Master Unit List or Sarna
-- [ ] Checked against the sourcebook itself, not only Sarna's summary
+- [x] Checked against the sourcebook itself, not only Sarna's summary: it
+      changed the story (the militia wins at the ruins through sabotaged
+      ammunition; the climax is Calenaton Spaceport on Muphrid, not a chase
+      through Ecol City). Lesson: read the primary source before designing
 
 **3. Campaign design**
 - [x] `campaign.fit` by hand: one group, literal `CampaignName`, intro and
