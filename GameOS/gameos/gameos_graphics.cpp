@@ -1197,6 +1197,8 @@ class gosFont {
         void getCharUV(int c, uint32_t* u, uint32_t* v) const;
         int getCharAdvance(int c) const;
         const gosGlyphMetrics& getGlyphMetrics(int c) const;
+        // ZH_PATCH: atlas texels per logical pixel (1 for stock fonts).
+        int getSuperSample() const { return (int)(gi_.super_sample_ ? gi_.super_sample_ : 1u); }
 
     private:
         int glyphIndex(int c) const;
@@ -2530,15 +2532,19 @@ void gosRenderer::drawText(const char* text) {
             const uint32_t cp = zhUtf8Next(text + pos, num_chars, char_byte);
 
             const gosGlyphMetrics& gm = font->getGlyphMetrics((int)cp);
+            const int zh_ss = font->getSuperSample();
             int char_off_x = gm.minx;
             int char_off_y = font_ascent - gm.maxy;
             int char_w = gm.maxx - gm.minx;
             int char_h = gm.maxy - gm.miny;
 
-            uint32_t iu0 = gm.u + char_off_x;
-            uint32_t iv0 = gm.v + char_off_y;
-            uint32_t iu1 = iu0 + char_w;
-            uint32_t iv1 = iv0 + char_h;
+            // The glyph metrics are logical pixels; the atlas holds zh_ss
+            // texels per logical pixel, so the sampled region scales up while
+            // the quad keeps its logical size (that is the supersampling).
+            uint32_t iu0 = gm.u + (uint32_t)(char_off_x * zh_ss);
+            uint32_t iv0 = gm.v + (uint32_t)(char_off_y * zh_ss);
+            uint32_t iu1 = iu0 + (uint32_t)(char_w * zh_ss);
+            uint32_t iv1 = iv0 + (uint32_t)(char_h * zh_ss);
 
             float u0 = (float)iu0 * oo_tex_width;
             float v0 = (float)iv0 * oo_tex_height;
@@ -2560,8 +2566,12 @@ void gosRenderer::drawText(const char* text) {
     // so we only set font texture
     setRenderState(gos_State_Texture, tex_id);
     // in an eye the glyphs fall between its pixels and move under them: the
-    // nearest texel changes from frame to frame and the letters flicker
-    setRenderState(gos_State_Filter, eyeTextScaleX_ > 0.0f ? gos_FilterBiLinear : gos_FilterNone);
+    // nearest texel changes from frame to frame and the letters flicker.
+    // A supersampled atlas must also be filtered: nearest-neighbour only
+    // decimates it (dropped strokes), bilinear averages it back to shape.
+    setRenderState(gos_State_Filter,
+                   (eyeTextScaleX_ > 0.0f || font->getSuperSample() > 1)
+                   ? gos_FilterBiLinear : gos_FilterNone);
 
     // for now draw anyway because no render state saved for draw calls
     applyRenderStates();
@@ -2924,11 +2934,29 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
 {
     if(!TTF_WasInit() && TTF_Init() != 0)
         return false;
-    TTF_Font* font = TTF_OpenFont(ttfPath, fontPx);
+
+    // ZH_PATCH: supersample.  The game renders into an 800x600 logical frame
+    // that is then stretched to the real window (1920 wide => 2.4x).  A 12px
+    // CJK bitmap magnified 2.4x is mushy, so rasterise at fontPx*ss and let
+    // the GPU shrink it instead.  ss is capped by the atlas cell size.
+    int ss = (ZH_CELL - 2) / (fontPx > 0 ? fontPx : 1);
+    if(ss < 1) ss = 1;
+    const char* ss_env = getenv("MC2_ZH_SS");
+    if(ss_env && *ss_env) {
+        int v = atoi(ss_env);
+        if(v >= 1 && v <= 4) ss = v;
+    }
+    if(ss * fontPx > ZH_CELL - 2) ss = 1;
+
+    TTF_Font* font = TTF_OpenFont(ttfPath, fontPx * ss);
     if(!font) {
         SPEW(("ZH", "TTF_OpenFont failed: %s\n", ttfPath));
         return false;
     }
+    // Supersampling already averages the outline; grid-fitting would snap the
+    // strokes back onto integer pixels and undo the benefit.
+    if(ss > 1)
+        TTF_SetFontHinting(font, TTF_HINTING_NONE);
 
     const int ascii_count = 95;                 // 32..126
     const int extra = (int)cps.size() - ascii_count;
@@ -2944,6 +2972,7 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
     memset(gi.glyphs_, 0, sizeof(gosGlyphMetrics) * total);
     gi.num_glyphs_ = total;
     gi.start_glyph_ = 32;
+    gi.super_sample_ = (uint32_t)ss;
     // Match the stock font metric convention: ascent is the distance from the
     // line top to the baseline, line_skip the per-line Y advance. Original
     // arial8 = (ascent 9, skip 11) at 8px, so keep the same +1 / +3 offsets.
@@ -2968,7 +2997,7 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
         zhEncodeUtf8(cp, utf8, u8len);
         SDL_Surface* s = TTF_RenderUTF8_Blended(font, utf8, white);
 
-        int ink_x0 = 0, ink_y0 = 0, ink_w = 0, ink_h = 0;
+        int ink_x0 = 0, ink_y0 = 0, ink_w = 0, ink_h = 0;   // in supersampled texels
         if(s) {
             // Crop to the real ink box. TTF_RenderUTF8_Blended includes the
             // font's top bearing, so using s->w/s->h as the glyph box pushes
@@ -2993,55 +3022,69 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
                 ink_y0 = y0;
                 ink_w = x1 - x0 + 1;
                 ink_h = y1 - y0 + 1;
-                if(ink_w > ZH_CELL - 2) ink_w = ZH_CELL - 2;
-                if(ink_h > ZH_CELL - 2) ink_h = ZH_CELL - 2;
             }
         }
+
+        // Logical (on-screen) ink size.  The atlas holds ss texels per logical
+        // pixel, so every logical metric below is derived by dividing by ss.
+        const int ink_lw = (ink_w + ss - 1) / ss;
+        const int ink_lh = (ink_h + ss - 1) / ss;
 
         const int cell_x = (slot % ZH_COLS) * ZH_CELL;
         const int cell_y = (slot / ZH_COLS) * ZH_CELL;
 
-        int adv = 0;
-        if(TTF_GlyphMetrics(font, (Uint16)cp, NULL, NULL, NULL, NULL, &adv) != 0 || adv <= 0)
-            adv = ink_w > 0 ? ink_w : fontPx / 3;
+        int adv_ss = 0;
+        if(TTF_GlyphMetrics(font, (Uint16)cp, NULL, NULL, NULL, NULL, &adv_ss) != 0 || adv_ss <= 0)
+            adv_ss = ink_w > 0 ? ink_w : fontPx / 3 * ss;
+        int adv = (adv_ss + ss / 2) / ss;
+        if(adv <= 0) adv = 1;
 
         // All CJK glyphs share one box: fixed advance and fixed ink size, with
         // the rendered ink centred inside it.  Using each glyph's own ink bbox
         // made narrow glyphs (役) render small and tall ones (戏) render high.
-        int box_w = ink_w, box_h = ink_h;
-        int put_x = 0, put_y = 0;
+        int box_w = ink_lw, box_h = ink_lh;
         bool is_cjk = (cp > 127);
         if(is_cjk) {
             box_w = fontPx;      // full-width em box
             box_h = fontPx;
             adv = fontPx;        // uniform advance -> uniform centering
-            if(box_w > ZH_CELL - 2) box_w = ZH_CELL - 2;
-            if(box_h > ZH_CELL - 2) box_h = ZH_CELL - 2;
-            put_x = (box_w - ink_w) / 2;
-            put_y = (box_h - ink_h) / 2;
-            if(put_x < 0) put_x = 0;
-            if(put_y < 0) put_y = 0;
         }
+        if(box_w < 1) box_w = 1;
+        if(box_h < 1) box_h = 1;
+        if(box_w > ZH_CELL - 2) box_w = ZH_CELL - 2;
+        if(box_h > ZH_CELL - 2) box_h = ZH_CELL - 2;
 
-        // drawText computes v0 = gm.v + (ascent - maxy), placing the top of the
-        // glyph box at y + (ascent - box_h).  We copy ink at (put_x, put_y)
-        // inside that box, so gm.v must point at box top minus that offset.
-        const int box_top_off = gi.font_ascent_ - box_h;
-        const int copy_y = cell_y + (box_top_off > 0 ? box_top_off : 0) + put_y;
+        // Texel footprint of that logical box in the atlas.
+        const int tex_w = box_w * ss;
+        const int tex_h = box_h * ss;
+        const int put_x = (tex_w - ink_w) / 2 > 0 ? (tex_w - ink_w) / 2 : 0;
+        const int put_y = (tex_h - ink_h) / 2 > 0 ? (tex_h - ink_h) / 2 : 0;
+
+        // drawText computes v0 = gm.v + (ascent - maxy)*ss, placing the top of
+        // the glyph box at y + (ascent - box_h).  Ink is copied at put_y inside
+        // that box, so gm.v works out to the cell's top row.
+        const int box_top_off = (int)gi.font_ascent_ - box_h;
+        const int copy_y = cell_y + (box_top_off > 0 ? box_top_off : 0) * ss + put_y;
 
         if(s && ink_w > 0 && ink_h > 0) {
             const unsigned char* base = (const unsigned char*)s->pixels;
             for(int y = 0; y < ink_h; ++y) {
-                unsigned char* dst = &pixels[((copy_y + y) * W + cell_x + put_x) * 4];
+                const int dy = copy_y + y;
+                if(dy < cell_y || dy >= cell_y + ZH_CELL || dy < 0 || dy >= H)
+                    continue;
+                unsigned char* row = &pixels[((size_t)dy * W) * 4];
                 for(int x = 0; x < ink_w; ++x) {
+                    const int dx = cell_x + put_x + x;
+                    if(dx < cell_x || dx >= cell_x + ZH_CELL || dx < 0 || dx >= W)
+                        continue;
                     Uint32 px = *(const Uint32*)(base + (size_t)(ink_y0 + y) * s->pitch
                                                  + (size_t)(ink_x0 + x) * 4);
                     Uint8 rr, gg, bb, aa;
                     SDL_GetRGBA(px, s->format, &rr, &gg, &bb, &aa);
-                    dst[x * 4 + 0] = aa;   // shader samples mask.xxxx (R)
-                    dst[x * 4 + 1] = aa;
-                    dst[x * 4 + 2] = aa;
-                    dst[x * 4 + 3] = 255;
+                    row[dx * 4 + 0] = aa;   // shader samples mask.xxxx (R)
+                    row[dx * 4 + 1] = aa;
+                    row[dx * 4 + 2] = aa;
+                    row[dx * 4 + 3] = 255;
                 }
             }
             SDL_FreeSurface(s);
@@ -3054,9 +3097,9 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
         gm.advance = adv;
         gm.valid = 1;
         gm.u = (uint32_t)(cell_x + put_x);
-        // drawText maps gm.v -> gm.v + (ascent - box_h).  Ink is copied at
-        // (cell_x+put_x, copy_y), so gm.v must be copy_y - put_y - (ascent-box_h).
-        gm.v = (uint32_t)(copy_y - put_y - box_top_off);
+        // Ink top row is copy_y; gm.v must make iv0 = copy_y for
+        // iv0 = gm.v + (ascent - box_h)*ss.  That collapses to cell_y.
+        gm.v = (uint32_t)cell_y;
         if(slot >= ascii_count)
             gi.cp_map_[cp] = (uint32_t)slot;
     }
