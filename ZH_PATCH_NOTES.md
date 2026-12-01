@@ -80,6 +80,31 @@ GBK 双字节会被拆成两个字符查表 → 显示不出来。另有一个**
 现有可利用线索：`code/mechicon.cpp:936 IsDbcsString()` 已在用 `IsDBCSLeadByte` 判断双字节，
 说明引擎对 DBCS 并非完全陌生。
 
+### 3.3 实证更新（2026-12-01，本地抽表后确认）
+
+**繁中文本源已定位**：`I:/LocalGames/Mech_Commander_2/mc2res.dll` 的 RT_STRING 表里
+有 **3993 条字符串，其中 3763 条含繁体中文**（UTF-16），ID 从 10000 起，内容完好。
+（`mc2resUS.dll` 是 1779 条纯英文，0 中文。）抽取工具 `tools_zh/extract_zh_strings.py`，
+简体版 `tools_zh/make_simplified.py`（opencc t2s），产出 `zh_traditional.json` / `zh_simplified.json`。
+
+**中文在链路上被吞的确切位置**：`GameOS/gameos/utils/pe_strings.cpp` 的 `toCp1252()`——
+注释明写 "anything else becomes '?'"，所有 UTF-16 汉字输出成 `?`。这是第一处阻塞点。
+
+**完整链路三处阻塞点**：
+
+| # | 环节 | 结论 |
+|---|---|---|
+| 1 | `pe_strings.cpp` UTF-16→cp1252 | 中文变 `?`，必须改成 UTF-8 输出 |
+| 2 | `cLoadString` (`mclib/utilities.h`) 用 `strlen`+`memcpy` 到 `char*` | UTF-8 以 `\0` 结尾，**天然兼容，不用改** |
+| 3 | `drawText` (`gameos_graphics.cpp`) `const char c = text[i+pos]` 单字节取字 | 必须改成 UTF-8 解码；且 glyph 图集无汉字 |
+
+**为什么"塞汉字进 .glyph 图集"不划算**（实测格式）：
+`assets/graphics/*.glyph` 每份 7156 字节 = 20 字节头 + 223×32 字节字形条目，
+`start_glyph=32`，覆盖 ASCII 32..254 连续区间，配 `.bmp` 图集。
+`getGlyphMetrics` 用 `pos = c - start_glyph_` 连续索引——要支持汉字必须填满 32..0x9FFF
+约 4 万个条目的空洞，图集纹理会大到不可行。**结论：接 SDL_ttf 动态光栅化是正解**
+（上游已依赖 SDL2_ttf），需同步改 `drawText`/`findTextBreak`/`calcTextHeight` 的按字节算宽逻辑。
+
 ---
 
 ## 4. 工作流约定
