@@ -120,3 +120,24 @@ GBK 双字节会被拆成两个字符查表 → 显示不出来。另有一个**
 git fetch upstream
 git merge upstream/pi-port
 ```
+
+---
+
+## 6. 已实现：明文覆盖层（2026-12-01）
+
+按"不碰二进制 DLL、明文读取"的思路，改动已落地在 `GameOS/gameos/gameos_res.cpp`：
+
+- 环境变量 `MC2_ZH=cn|tw`（或 `MC2_ZH_FILE=<路径>`）启用，默认关闭 = 英文行为不变
+- 读明文 UTF-8 `id<TAB>text`（`zh_cn.txt` / `zh_tw.txt`，各 3763 条）
+- 在 `gos_GetResourceString` 的 `chooseResourceString` 之后查表，命中即返回 UTF-8
+- **不碰 `pe_strings.cpp`**：DLL 表继续走 cp1252，中文根本不进那条损耗路径
+- 验证：独立编译 C++ 加载逻辑，成功读入 3763 条、UTF-8 中文完好（沙漠矮木丛），exit=0
+
+字典流水线：`extract_zh_strings.py`（抽繁中）→ `make_simplified.py`（OpenCC t2s）→ `export_tsv.py`（出 TSV）。
+
+**仍未做（中文显示的前提）**：`drawText` 目前 `text[i+pos]` 单字节取字，
+UTF-8 中文会被拆成多个字节查 glyph 表 → 显示方块。必须接 SDL_ttf 动态光栅化，
+并同步改 `findTextBreak` / `calcTextHeight` 的宽度计算。字典层是就绪的，渲染层是下一步。
+
+本地分支提交：`fd5dac6`（fork 说明）→ `0242294`（抽表工具/双表）→ `6cf23a3`（运行时覆盖层/TSV）。
+**均未推送 upstream**，供先本地测试、再通知上游作者取用。
