@@ -1,3 +1,10 @@
+# MechCommander 2 - 中文加固版 (mc2-pi-zh)
+
+> **本 fork 的目标**：在 mc2-pi（alariq 引擎的加固 fork）之上加入简体中文支持，
+> 不修改引擎主体，中文补丁作为独立分支的小提交集，便于同步上游。
+> 中文工作笔记见 [ZH_PATCH_NOTES.md](ZH_PATCH_NOTES.md)。
+> 原上游说明如下。
+
 # MechCommander 2 in VR
 
 [![CI](https://github.com/nicholasthorn/mc2-pi/actions/workflows/ci.yml/badge.svg?branch=pi-port)](https://github.com/nicholasthorn/mc2-pi/actions/workflows/ci.yml)

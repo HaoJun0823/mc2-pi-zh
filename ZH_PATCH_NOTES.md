@@ -1,0 +1,97 @@
+# mc2-pi-zh：中文补丁作战地图
+
+本仓库 fork 自 [nicholasthorn/mc2-pi](https://github.com/nicholasthorn/mc2-pi)（默认分支 `pi-port`），
+上游是 [alariq/mc2](https://github.com/alariq/mc2) 的加固 fork（网络多人 / mod 支持 / 崩溃与 UB 修复 / CI 测试）。
+
+本分支的唯一目标：**在不碰引擎主体的前提下，加入简体中文支持。**
+
+---
+
+## 1. 许可边界（重要，别踩）
+
+| 内容 | 许可 | 依据 |
+|---|---|---|
+| 微软共享源码（`code/`、`GUI/`、`MCLib/` 原始文件） | 微软 Shared Source Limited Permissive License | `EULA.txt`，尤其 3.E：源码形式分发只能用这份许可 |
+| 移植/加固引擎代码（上游作者 + 本 fork 的修改） | GPL-3.0 | `license.txt` |
+| 美术资产 / 游戏数据 | **不在本仓库**，非商业分发 | EULA 3.A；上游 `.gitignore` 明确忽略 `data`、`*.fst` |
+
+**规则**：新增的中文补丁代码可以标 GPL3；修改微软原始源码文件时保留原文件头版权声明，
+不要整体改成"本仓库 GPL3"。分发时两个许可文件都要在。
+
+---
+
+## 2. 数据资产（仓库外，避免 LFS 与许可问题）
+
+上游设计：游戏数据不从源码仓库分发。本分支沿用：
+
+- 数据目录（目录联接，零复制）：`G:/Projects/mc2-pi-zh-data/`
+  → 指向 `G:/Projects/MechCommanderIIFix/work/mc2port_test/mc2-win64-v0.1.3`
+- 内容：发行包自带完整数据（`.fst` 纹理 175MB、电影 178MB、音效 148MB、`.glyph` 字体等）
+- `.gitignore` 已忽略 `data` / `*.fst` / `*.zip` 等，**不要 `git add` 任何游戏资产**
+- 仓库已有 LFS：`*.zip` → LFS（上游的 `3rdparty.zip`），无需新增 LFS 规则
+
+> 175MB 的 `textures.fst` 超过 GitHub 单文件 100MB 硬限制。若将来真要入库资产，
+> 必须走 LFS 且在推送前确认 —— 目前的设计是不入库，从根源避开。
+
+---
+
+## 3. 中文补丁的两个关键入口（源码已确认）
+
+### 3.1 文本：`GameOS/gameos/gameos_res.cpp`
+
+字符串查询最终走 `gos_GetResourceString(handle, id)`，内部已有一套**外部字符串覆盖机制**：
+
+```
+gos_GetResourceString(handle, id)
+  ├─ id >= kRuntimeStringBase  → addRuntimeString() 注册的文本
+  ├─ pstrres->getStringByIdFptr(id)  → mc2res.dll 内置表
+  └─ getExtraString(id)  → 外部 mc2res.dll / mc2xres.dll 的 PE 字符串表
+       └─ chooseResourceString(str, extra, replacesTable) 决定用哪个
+```
+
+**含义**：汉化未必需要重编译 DLL。可行路线优先级：
+
+1. **最轻**：构造一张 `id → 简体中文` 的 PE 字符串表（照 `mc2res.dll` 格式），
+   替换数据目录里的 `mc2res_64.dll`，让 `getExtraString` 读到中文。
+   —— 但注意：`chooseResourceString` 里"游戏表里有真文本时，真文本优先"，
+   所以要让中文覆盖，得走 `mc2xres.dll`（`replacesTable=true`，整表覆盖）那条路。
+2. **次轻**：加 `kRuntimeStringBase` 以上的运行时字符串注册。
+3. **最重**：改 `mc2res.cpp` 重编译资源 DLL。
+
+字符串 ID 来源：微软共享源码里的 `Script1.rc` + `resource.h`（4404 条 `#define IDS_xxx`）。
+
+### 3.2 字形：`GameOS/gameos/gos_font.cpp`
+
+当前字体是单字节 `.glyph` 图集：
+
+```cpp
+int32_t pos = c - gi_.start_glyph_;   // c 是单个 char
+```
+
+GBK 双字节会被拆成两个字符查表 → 显示不出来。另有一个**只有声明没有实现**的 DBCS 类：
+`GameOS/include/font3d_dbcs_storage.hpp` 的 `gos_DBCS`（微软原版头文件，quad/纹理/字形格子齐全）。
+
+可选路线：
+
+- **接 TTF**（推荐先评估）：改取字函数，单字节索引 → UTF-8/GBK 解码 + SDL_ttf 光栅化，
+  与现有 OpenGL 纹理管线对接。上游已依赖 SDL2_ttf。
+- **补 DBCS 类**：照头文件实现 `gos_DBCS::Render()` 等，工作量大但结构清晰。
+
+现有可利用线索：`code/mechicon.cpp:936 IsDbcsString()` 已在用 `IsDBCSLeadByte` 判断双字节，
+说明引擎对 DBCS 并非完全陌生。
+
+---
+
+## 4. 工作流约定
+
+- 中文补丁作为**独立分支的小提交集**，不直接改 `pi-port`；
+  这样 `git fetch upstream && git merge upstream/pi-port` 时冲突最小。
+- 每个改动写清"改了哪个函数、为什么"，便于回退。
+- 上游 README 明确欢迎 AI 辅助，但要求"理解代码，不是乱扔提示词"——本分支遵守。
+
+## 5. 同步上游
+
+```bash
+git fetch upstream
+git merge upstream/pi-port
+```
