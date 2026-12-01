@@ -451,7 +451,10 @@ def _same_map(data, name):
 
 
 def _check_condition(fit, block, starts, err):
+    # a failure condition's species is under its own key (stock mc2_10)
     species = _int(fit.get(block, 'ConditionSpecies'))
+    if species is None:
+        species = _int(fit.get(block, 'FailureConditionSpecies'))
     if species not in UNIT_CONDITIONS or fit.get(block, 'MoverWID') is not None:
         return
     x, y = _float(fit.get(block, 'PositionX')), _float(fit.get(block, 'PositionY'))

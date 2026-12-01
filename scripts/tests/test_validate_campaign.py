@@ -348,6 +348,25 @@ class Mission(unittest.TestCase):
                                             'f PositionX = 3264.0003\nf PositionY = 1983.999878\n\n[Team0Objective0Action0]'))
         self.assertEqual(errors(issues), [], messages(issues))
 
+    def failure_condition(self, x):
+        # objective 1 fails if the unit at x is destroyed (key names as in
+        # stock mc2_10: FailureConditionSpecies, not ConditionSpecies)
+        return MISSION.replace(
+            'st ActivateFlagID = "go"\nul NumConditions = 0\nul NumActions = 0\nul NumFailureConditions = 0',
+            'st ActivateFlagID = "go"\nul NumConditions = 0\nul NumActions = 0\nul NumFailureConditions = 1').replace(
+            '[Team1Objectives]',
+            '[Team0Objective1FailureCondition0]\nul FailureConditionSpecies = 3\n'
+            'st FailureConditionSpeciesString = "DestroySpecificEnemyUnit"\n'
+            'f PositionX = %s\nf PositionY = 1983.999878\n\n[Team1Objectives]' % x)
+
+    def test_failure_condition_must_match_a_part_start(self):
+        issues = self.check(self.failure_condition('3300.0'))
+        self.assertIn('no part starts', messages(errors(issues)))
+
+    def test_failure_condition_at_a_part_start_passes(self):
+        issues = self.check(self.failure_condition('3264.000244'))
+        self.assertEqual(errors(issues), [], messages(issues))
+
     def test_condition_count_must_match_the_blocks(self):
         issues = self.check(MISSION.replace('ul NumActions = 2', 'ul NumActions = 3'))
         self.assertIn('NumActions', messages(errors(issues)))
