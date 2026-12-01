@@ -10,6 +10,13 @@
 #include <vector>
 #include "utils/pe_strings.h"
 
+// ZH_PATCH: plain-text localization override.
+// Loads a UTF-8 "id<TAB>text" file named by MC2_ZH_FILE (or picked from
+// MC2_ZH=cn|tw -> zh_cn.txt / zh_tw.txt), and lets its text win over the
+// resource DLL. Default: off, so stock/English behaviour is unchanged.
+// This stays out of pe_strings.cpp: the DLL table keeps its cp1252 contract,
+// and Chinese never goes through that lossy conversion.
+
 #ifdef PLATFORM_WINDOWS
 static void* DL_Open(const char* name) {
 	return SDL_LoadObject(name);
@@ -153,6 +160,91 @@ static const char* getExtraString(DWORD id, bool* replacesTable)
     return it == extra->end() ? NULL : it->second.c_str();
 }
 
+// ZH_PATCH: load the plain-text override table once, on first use.
+// Format: one "id<TAB>utf8-text" per line; \n \r \t \\ are unescaped.
+// Returns the text for id, or NULL. The map has stable storage (std::map
+// nodes), so c_str() stays valid for the life of the process.
+namespace {
+
+std::string zhUnescape(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            switch (s[i + 1]) {
+                case 'n':  out += '\n'; ++i; continue;
+                case 'r':  out += '\r'; ++i; continue;
+                case 't':  out += '\t'; ++i; continue;
+                case '\\': out += '\\'; ++i; continue;
+                default: break;
+            }
+        }
+        out += s[i];
+    }
+    return out;
+}
+
+std::map<uint32_t, std::string>& zhTable()
+{
+    static std::map<uint32_t, std::string> table;
+    static bool loaded = false;
+    if (loaded)
+        return table;
+    loaded = true;
+
+    const char* file = getenv("MC2_ZH_FILE");
+    std::string path;
+    if (file && *file) {
+        path = file;
+    } else {
+        const char* lang = getenv("MC2_ZH");
+        if (!lang || !*lang)
+            return table;              // ZH override disabled
+        if (strcmp(lang, "cn") == 0)
+            path = "zh_cn.txt";
+        else if (strcmp(lang, "tw") == 0 || strcmp(lang, "zh") == 0)
+            path = "zh_tw.txt";
+        else
+            return table;              // unknown language: stay English
+    }
+
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f) {
+        fprintf(stderr, "ZH_PATCH: cannot open %s\n", path.c_str());
+        return table;
+    }
+    char line[16384];
+    size_t count = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char* tab = strchr(line, '\t');
+        if (!tab)
+            continue;
+        *tab = '\0';
+        char* idStr = line;
+        // trim CR from id
+        size_t n = strlen(idStr);
+        while (n && (idStr[n - 1] == '\r' || idStr[n - 1] == '\n'))
+            idStr[--n] = '\0';
+        if (!n)
+            continue;
+        char* text = tab + 1;
+        n = strlen(text);
+        while (n && (text[n - 1] == '\r' || text[n - 1] == '\n'))
+            text[--n] = '\0';
+        if (!n)
+            continue;
+        uint32_t id = (uint32_t)strtoul(idStr, NULL, 10);
+        table[id] = zhUnescape(text);
+        ++count;
+    }
+    fclose(f);
+    fprintf(stderr, "ZH_PATCH: loaded %u strings from %s\n", (unsigned)count, path.c_str());
+    return table;
+}
+
+} // namespace
+
 const char* __stdcall gos_GetResourceString(HSTRRES handle, DWORD id)
 {
     static const char* dummy_string_res = "missing string res";
@@ -171,6 +263,12 @@ const char* __stdcall gos_GetResourceString(HSTRRES handle, DWORD id)
     bool replacesTable = false;
     const char* extra = getExtraString(id, &replacesTable);
     str = chooseResourceString(str, extra, replacesTable);	// pe_strings.h
+
+    // ZH_PATCH: a plain-text translation wins over the DLL table.
+    const std::map<uint32_t, std::string>& zh = zhTable();
+    std::map<uint32_t, std::string>::const_iterator zhit = zh.find(id);
+    if (zhit != zh.end())
+        return zhit->second.c_str();
 
     if(NULL == str) {
         fprintf(stderr, "Requested string id: %u not found, return dummy string\n", id);
