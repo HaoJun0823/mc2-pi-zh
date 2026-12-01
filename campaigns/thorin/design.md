@@ -27,7 +27,8 @@ a family wound under the politics.
 | Rising | 2. **Payday** | 23 Dec 3062 | The raid on the LAAF payroll in the Gauley River Valley. The money goes to Thorin's people, and the legend begins |
 | Turn | 3. **The Ruins** | 7 to 11 Jan 3063 | Blucher finds the base in the university ruins and attacks; the militia's turncoats have sabotaged his ammunition. Blucher runs, leaving half his mechs as salvage: the militia can fight now |
 | Climax | 4. **Calenaton** | 22 Jan 3063 | Off-world: the strike on the Second Battalion at Muphrid's Calenaton Spaceport before it can reinforce Blucher. Destroy a DropShip, and the battalion surrenders |
-| Ending | (narrated) | 2 Feb 3063 | The Trojan Horse: the militia lands at Ecol City Spaceport in the Guards' own DropShips; a running fight through the streets to Blucher's fort [MoaH], and he surrenders |
+| Resolution | 5. **Trojan Horse** | 2 Feb 3063 | The militia lands at Ecol City Spaceport in the Guards' own DropShips and fights through the streets to Blucher's fort [MoaH] |
+| Ending | (narrated) | 2 Feb 3063 | Blucher surrenders; his troops leave Thorin unarmed |
 
 ## Missions
 
@@ -118,13 +119,41 @@ stations destroyed, [FCW]). The user chose to play it (2026-12-01).
   duty (veteran), the rest arriving piecemeal in waves (regular).
 - **Beats:** a hot landing on top of the enemy, the race to the DropShip,
   the counter-attack, the surrender on the radio.
-- **Ending (narrated stills):** two weeks later, the captured DropShips
-  land on Thorin; Blucher, seeing it, surrenders on 2 February 3063, and
+
+### 5. Trojan Horse (street fight)
+
+The novel's finale [MoaH]: the captured DropShips come down at Ecol City
+Spaceport under the Guards' own colours, and the militia fights through the
+city to Blucher's fort. The sourcebook has only the landing and the
+surrender [FCW]. The user chose to play it (2026-12-01).
+
+- **Map:** a city map with a spaceport or landing area at one edge and a
+  walled compound (the fort) at the other (from the catalogue: a map with
+  dense city blocks; turrets around the compound are welcome here, as
+  the fort's defences).
+- **Player:** the full company the player can field, with The Ruins'
+  salvage and Calenaton's pay.
+- **Objectives:**
+  1. Clear the spaceport (destroy units: the garrison on the pads, fooled
+     by the paint until the hatches open).
+  2. Reach the fort's gate (reach).
+  3. Destroy the fort's defences: turrets and the command building (destroy
+     buildings).
+  4. Defeat Blucher: his Atlas destroyed or driven off (drive off). He
+     surrenders on the radio.
+  5. Secondary: the city's civilian blocks along the route survive (protect
+     buildings until objective 4); the militia fights for these people.
+- **Enemy:** what is left of the Fifteenth Arcturan Guards: the spaceport
+  lance (regular), street pickets of armour, the fort's turrets, and
+  Blucher's Atlas with his command lance (veteran), released at the gate.
+- **Beats:** the Guards welcoming their own DropShips, the hatches opening,
+  the streets, the fort's guns, Blucher on an open channel, the surrender.
+- **Ending (narrated stills):** Blucher surrenders on 2 February 3063 and
   his troops leave the planet unarmed.
 
 ## Branching
 
-None: the four missions follow canon in order. The checklist's "branching
+None: the five missions follow canon in order. The checklist's "branching
 group" item stays open for a later campaign.
 
 ## Cast and voices
@@ -135,7 +164,7 @@ group" item stays open for a later campaign.
 | Archer Christifori | bm_lewis (new) | Briefings |
 | Katya Chaffee | bf_isabella (new) | Intelligence, radio |
 | Thomas Sherwood | am_michael (new) | Calenaton briefing |
-| Colonel Felix Blucher | bm_daniel (new) | Intercepted channels; mission 2; the surrender |
+| Colonel Felix Blucher | bm_daniel (new) | Intercepted channels; missions 3 and 5; the surrender |
 | Flash, Chopper, Hacksaw | af_bella, am_fenrir, a new one for Hacksaw | Lance radio |
 
 Look sheets: Flash, Chopper and Hacksaw exist (testbed). New sheets:
@@ -147,12 +176,12 @@ and an Atlas in Fifteenth Arcturan Guards colours) next to the militia's.
 Prices from the game data (bible). The testbed lesson: size the starting
 cash from the lance the first mission is balanced for.
 
-| | 1. Blind the Eye | 2. Payday | 3. The Ruins | 4. Calenaton |
-|---|---|---|---|---|
-| Expected player lance | three of Wolfhound, Hunchback, Bushwacker, UrbanMech | the same, maybe one more | the same | add salvage from The Ruins (Enfield, Bushwacker, perhaps a Zeus) |
-| C-Bills | 160,000 at the start | + mission 1 rewards (about 70,000) | + mission 2 rewards (about 80,000; the payroll itself goes to the people) | + mission 3 rewards (about 100,000) and the salvage |
-| On sale | UrbanMech, Flea, Werewolf, Wolfhound, Hunchback, Bushwacker | + Enfield | + JagerMech | + Starslayer, Catapult |
-| Drop weight | 160 t | 180 t | 200 t | 250 t |
+| | 1. Blind the Eye | 2. Payday | 3. The Ruins | 4. Calenaton | 5. Trojan Horse |
+|---|---|---|---|---|---|
+| Expected player lance | three of Wolfhound, Hunchback, Bushwacker, UrbanMech | the same, maybe one more | the same | add salvage from The Ruins (Enfield, Bushwacker, perhaps a Zeus) | the full company |
+| C-Bills | 160,000 at the start | + mission 1 rewards (about 70,000) | + mission 2 rewards (about 80,000; the payroll itself goes to the people) | + mission 3 rewards (about 100,000) and the salvage | + mission 4 rewards (about 120,000) |
+| On sale | UrbanMech, Flea, Werewolf, Wolfhound, Hunchback, Bushwacker | + Enfield | + JagerMech | + Starslayer, Catapult | + Zeus |
+| Drop weight | 160 t | 180 t | 200 t | 250 t | 300 t |
 
 Mission 1's lance: Wolfhound 39,350 + Hunchback 35,750 + Bushwacker 54,550
 + UrbanMech 26,600 = 156,250 for 170 t; with a 160 t drop weight the player
@@ -166,9 +195,10 @@ fields three of the four, or swaps the UrbanMech for a Flea (150 t).
 | 2 | 180 t | escort 70 t + 4 armour; then 135 t | green, then regular | the waves arrive one at a time |
 | 3 | 200 t | 210 t, then 245 t with Blucher's Atlas | regular | even on paper; the sabotage tips it, and the ruins give cover |
 | 4 | 250 t | turrets + 200 t on duty + waves | veteran, regular | the player chooses the landing; the enemy is unready |
+| 5 | 300 t | 150 t at the port + armour; turrets; then 290 t with Blucher's Atlas | regular, then veteran | surprise at the port; the hardest fight at the fort |
 
 First mission easiest; each adds a new kind of objective (raid on
-buildings, convoy raid, defend and counter-attack, assault).
+buildings, convoy raid, defend and counter-attack, assault, street fight).
 
 ## What the build needs (gaps, for stage 5)
 
@@ -184,7 +214,9 @@ buildings, convoy raid, defend and counter-attack, assault).
    - a deadline (the DropShip lifting off): a failure condition
      `ElapsedMissionTime`
    - Blucher escaping: `DeadOrFledSpecificEnemyUnit`, with a brain that
-     withdraws on a flag
+     withdraws on a flag (built: `withdraw` + `exit` on any enemy unit)
+   - the payroll convoy on the road: a `convoy` brain that drives a route
+     once, ignoring contacts (built)
 3. **Dud ammunition** for mission 2's Guards: a mission part sets
    `VariantNumber`, `Damage` and paint colours, so the Guards can field
    variants without missiles or autocannon (to check in the mech CSVs), or
@@ -206,7 +238,7 @@ buildings, convoy raid, defend and counter-attack, assault).
 - **The sourcebook wins over Sarna** (the user's collection, 2026-12-01):
   the design follows *The FedCom Civil War* pp. 34-35. This changed mission
   2 (a defence the militia wins, not an escape) and mission 3 (Calenaton,
-  not a chase through Ecol City, which the sourcebook does not have; the novel does, see the open question).
+  not a chase through Ecol City, which the sourcebook does not have; the novel does, and it became mission 5).
 
 - **Four missions** (the user, 2026-12-01): Payday, The Ruins, Blind the
   Eye, Calenaton. Blind the Eye is played, not optional: the canon order
@@ -214,12 +246,9 @@ buildings, convoy raid, defend and counter-attack, assault).
   linear, and the Calenaton variants are not needed.
 - **Date order** (from the novel, 2026-12-01): Blind the Eye moves to
   first, the night the revolt begins.
+- **Five missions** (the user, 2026-12-01): the novel's Ecol City street
+  fight is played as mission 5, Trojan Horse; the narrated ending is the
+  surrender.
 - **Provisional, until the user says otherwise:** Christifori stays off the
   battlefield (radio only), and Luther Fisk is left out (he is not in the
   sourcebook).
-
-## Open questions for the user
-
-1. The novel's finale is a street fight through Ecol City after the Trojan
-   Horse landing, with Blucher in his Atlas. Make it a fifth mission, or
-   keep it as the narrated ending?
