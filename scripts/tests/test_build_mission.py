@@ -304,6 +304,77 @@ class Errors(unittest.TestCase):
         self.assertIn('approach1[0] = -2800.0', files['data/missions/warriors/t1_autoplay.abl'])
 
 
+PROTECT = '[[objective]]\nid = "keep"\nkind = "protect"\nbuilding = "Hangar"\nnear = [450, 650]\n'
+
+
+class Kinds(unittest.TestCase):
+    """The objective kinds and options the Thorin campaign needs."""
+
+    def setUp(self):
+        self.t = Tree(self)
+
+    def fit(self, spec, autoplay=False):
+        files, model = self.t.build(spec, autoplay=autoplay)
+        self.files = files
+        return vc.parse_fit(files['data/missions/t1.fit'], 't1'), model
+
+    def test_capture_units_names_each_unit(self):
+        fit, _ = self.fit(SPEC.replace('kind = "destroy_units"\nunits = "guards"',
+                                       'kind = "capture_units"\nunits = "guards"'))
+        b = 'Team0Objective3Condition0'
+        self.assertEqual(fit.get(b, 'ConditionSpeciesString'), 'CaptureSpecificUnit')
+        self.assertEqual(fit.get(b, 'ConditionSpecies'), '14')
+        self.assertEqual(fit.get(b, 'PositionX'), '900.000000')
+
+    def test_drive_off_counts_dead_or_fled(self):
+        fit, _ = self.fit(SPEC.replace('kind = "destroy_units"\nunits = "guards"',
+                                       'kind = "drive_off"\nunits = "guards"'))
+        b = 'Team0Objective3Condition0'
+        self.assertEqual(fit.get(b, 'ConditionSpeciesString'), 'DeadOrFledSpecificEnemyUnit')
+        self.assertEqual(fit.get(b, 'ConditionSpecies'), '13')
+
+    def test_a_deadline_is_a_failure_condition_on_time(self):
+        fit, _ = self.fit(SPEC.replace('near = [450, 650]', 'near = [450, 650]\ndeadline = 300'))
+        self.assertEqual(fit.get('Team0Objective1', 'NumFailureConditions'), '1')
+        b = 'Team0Objective1FailureCondition0'
+        self.assertEqual(fit.get(b, 'FailureConditionSpeciesString'), 'ElapsedMissionTime')
+        self.assertEqual(fit.get(b, 'FailureConditionSpecies'), '23')
+        self.assertEqual(fit.get(b, 'Time'), '300.000000')
+
+    def test_protect_a_building_until_an_objective(self):
+        # succeeds when "wave" succeeds (its flag), fails if the Hangar falls first
+        fit, _ = self.fit(SPEC.replace('[purchase]', PROTECT + 'until = "wave"\nsecondary = true\n\n[purchase]'))
+        b = 'Team0Objective4'
+        self.assertEqual(fit.get(b + 'Condition0', 'ConditionSpeciesString'), 'BooleanFlagIsSet')
+        self.assertEqual(fit.get(b + 'Condition0', 'FlagID'), 'wave')
+        self.assertEqual(fit.get(b + 'FailureCondition0', 'FailureConditionSpeciesString'), 'DestroySpecificStructure')
+        self.assertEqual(fit.get(b + 'FailureCondition0', 'CellX'), '40')
+        # the objective it waits on sets the flag
+        self.assertEqual(fit.get('Team0Objective2Action0', 'FlagID'), 'wave')
+        issues = vc.check_mission(vc.DataTree([self.t.write(self.files), self.t.root]), 't1')
+        self.assertEqual([str(i) for i in issues], [])
+
+    def test_protect_needs_until(self):
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC.replace('[purchase]', PROTECT + 'secondary = true\n\n[purchase]'))
+        self.assertIn('until', str(cm.exception))
+
+    def test_variant_and_paint(self):
+        fit, _ = self.fit(SPEC.replace('at = 0\n', 'at = 0\nvariant = 2\npaint = "enemy"\n', 1))
+        self.assertEqual(fit.get('Part1', 'VariantNumber'), '2')
+        self.assertEqual(fit.get('Part1', 'BaseColor'), str(bm.COLORS[('enemy', 1)][0]))
+
+    def test_part_ids_follow_the_group_blocks(self):
+        # 512 + commander * 16 * 12 + group * 12 + mate (calcPartId)
+        _, model = self.fit(SPEC)
+        self.assertEqual(bm.part_ids(model['parts']), [512, 512 + 192, 512 + 192 + 12])
+
+    def test_autoplay_captures_by_part_id(self):
+        self.fit(SPEC.replace('kind = "destroy_units"\nunits = "wave"', 'kind = "capture_units"\nunits = "wave"'),
+                 autoplay=True)
+        self.assertIn('coreCapture(%d, 0)' % (512 + 192 + 12), self.files['data/missions/warriors/t1_autoplay.abl'])
+
+
 class Defaults(unittest.TestCase):
     def test_player_pilots_differ_by_default(self):
         t = Tree(self)
