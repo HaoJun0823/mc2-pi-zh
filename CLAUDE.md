@@ -89,6 +89,8 @@ python3 scripts/validate_campaign.py --root ../mc2game-testbed --root ../mc2srcd
 python3 scripts/map_catalogue.py --src-data ../mc2srcdata --game-dir ../mc2game --out campaigns/maps --allow-undumped "ai_glenn m0101 mc2_demo objtest"
 # Build a mission from a spec (TOML) into a game dir; validates it; --autoplay for headless test runs
 python3 scripts/build_mission.py --spec campaigns/testbed/tb_01.toml --src-data ../mc2srcdata --catalogue campaigns/maps.json --out ../mc2game-testbed
+# Build a whole campaign (every mission spec it names, plus data/campaign/<id>.fit); validates it
+python3 scripts/build_campaign.py --campaign campaigns/thorin/campaign.toml --src-data ../mc2srcdata --catalogue campaigns/maps.json --out ../mc2game-thorin
 
 # Game data from an alariq/mc2srcdata checkout (platform independent; copy to the Pi)
 scripts/build_gamedata.sh --src-data ../mc2srcdata --build-dir build --out ../mc2game [--no-movies]
