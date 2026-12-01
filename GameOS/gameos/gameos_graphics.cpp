@@ -2331,7 +2331,7 @@ int findTextBreak(const char* text, const int count, const gosFont* font, const 
         // if next possible break will not fit, then return now
         if(width + cur_width >= region_width) {
 
-            if(pos == 0) { // handle case when only one word in line and it does not fit it, just return whole line
+            if(pos == 0) { // single word does not fit: return whole line (stock behaviour)
                 width = cur_width;
                 pos = break_pos;
             }
@@ -3095,7 +3095,22 @@ gosFont* gosFont::load(const char* fontFile) {
         const char* sz = getenv("MC2_ZH_SIZE");
         if(sz && *sz)
             px = atoi(sz);
-        if(px < 10 || px > 40)
+        else {
+            // Derive the pixel size from the stock font name (AgencyFB17 ->
+            // 17, ArialNarrow8 -> 8).  English keeps each size in its own
+            // .glyph atlas; forcing every font to one TTF size made the
+            // small copyright text overflow the menu.
+            const char* digits = NULL;
+            for(const char* p = fname; *p; ++p) {
+                if(*p >= '0' && *p <= '9') {
+                    digits = p;
+                    while(*(p+1) >= '0' && *(p+1) <= '9') ++p;
+                }
+            }
+            if(digits)
+                px = atoi(digits);
+        }
+        if(px < 6 || px > 40)
             px = 18;
 
         std::vector<unsigned char> tga;
