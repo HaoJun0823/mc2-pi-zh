@@ -4,6 +4,7 @@
 Run: python3 -m unittest discover -s scripts/tests
 """
 
+import copy
 import os
 import re
 import sys
@@ -152,6 +153,7 @@ class Tree:
         self.put('missions/stock.abl', 'module stock;')
         self.put('textures/stock.burnin.tga', 'tga')
         self.data = vc.DataTree([self.root])
+        self.catalogue = copy.deepcopy(CATALOGUE)    # a test may change its copy
 
     def put(self, rel, text):
         path = os.path.join(self.root, *rel.split('/'))
@@ -160,7 +162,7 @@ class Tree:
             f.write(text)
 
     def build(self, spec=SPEC, autoplay=False):
-        return bm.build(spec, self.data, CATALOGUE, bm.unit_table(self.data), autoplay)
+        return bm.build(spec, self.data, self.catalogue, bm.unit_table(self.data), autoplay)
 
     def write(self, files):
         out = os.path.join(self.dir.name, 'out')
@@ -424,6 +426,18 @@ class Kinds(unittest.TestCase):
         with self.assertRaises(bm.SpecError) as cm:
             self.guards('brain = "guard"\nwithdraw = "nothing"\nexit = [0, 0]\n')
         self.assertIn('not an objective', str(cm.exception))
+
+    def test_an_off_map_start_is_refused(self):
+        self.t.catalogue['stock']['starts'][1]['offmap'] = True
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC)
+        self.assertIn('off-map', str(cm.exception))
+
+    def test_the_default_approach_skips_off_map_starts(self):
+        self.t.catalogue['stock']['starts'][3]['offmap'] = True    # the one by the Hangar
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC)
+        self.assertIn('approach', str(cm.exception))
 
     def test_autoplay_fits_the_engines_state_limit(self):
         # nine states per fsm (MAX_STATE_HANDLES_PER_MODULE 10, handle 0

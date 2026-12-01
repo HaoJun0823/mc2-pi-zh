@@ -162,6 +162,16 @@ class Dump(unittest.TestCase):
         self.assertEqual((o['id'], o['name']), (1234567, 'Large Fuel Tank'))
         self.assertNotIn('id', mc.parse_dump(LOG)['objects'][0])
 
+    def test_starts_in_the_off_map_strip_are_marked(self):
+        # the engine's MC2_OFFMAP_REPORT line, positions rounded to the metre
+        log = LOG + ('[OFFMAP] m1: Harasser, enemy (team 1, commander 1), starts off the map at '
+                     '3989 363 (cell 40,200)\n[OFFMAP] m1: 1 unit(s) start off the map\n')
+        e = mc.catalogue_entry('m1', mc.mission_facts(MISSION, 'm1'), mc.parse_dump(log))
+        self.assertEqual([s['offmap'] for s in e['starts']], [False, True])
+        # no report (an older game): unknown, not "on the map"
+        e = mc.catalogue_entry('m1', mc.mission_facts(MISSION, 'm1'), mc.parse_dump(LOG))
+        self.assertNotIn('offmap', e['starts'][0])
+
     def test_no_dump_lines(self):
         self.assertIsNone(mc.parse_dump('nothing here\n'))
 

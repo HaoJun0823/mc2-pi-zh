@@ -44,6 +44,9 @@ STRUCTURE_CONDITIONS = {4: 'DestroySpecificStructure', 9: 'CaptureOrDestroySpeci
 OBJECT_LINE = re.compile(r'^\[OBJECT\] (\w+) type=(-?\d+) class=(-?\d+) team=(-?\d+) '
                          r'x=(-?[\d.]+) y=(-?[\d.]+) row=(-?\d+) col=(-?\d+)(?: id=(-?\d+))? '
                          r'name="(.*)"\s*$')
+# [OFFMAP] lines (code/mission.cpp, reportOffMapUnits): one per unit, then a count
+OFFMAP_LINE = re.compile(r'^\[OFFMAP\] .+?: (?:.*starts off the map at (-?\d+) (-?\d+) |\d+ unit)')
+OFFMAP_TOLERANCE = 1.0    # the report rounds positions to the metre
 MAP_LINE = re.compile(r'^\[MAP\] (\S+) side=([\d.]+) vertices=(\d+) buildings=(\d+) turrets=(\d+)')
 
 
@@ -119,8 +122,16 @@ def parse_dump(text):
     """The [MAP] and [OBJECT] lines of a run with MC2_DUMP_OBJECTS=1, or None.
     'expected' is the [MAP] line's building and turret counts: stderr can
     land inside a buffered stdout line and spoil it, so a short list shows."""
-    side, objects, seen, expected = None, [], False, None
+    side, objects, seen, expected, offmap = None, [], False, None, None
     for line in text.replace('\r', '').split('\n'):
+        m = OFFMAP_LINE.match(line)
+        if m:
+            # MC2_OFFMAP_REPORT: a unit standing in the strip along the
+            # map's edge, where units cannot be moved (to the metre)
+            offmap = offmap or []
+            if m.group(1) is not None:
+                offmap.append((float(m.group(1)), float(m.group(2))))
+            continue
         m = MAP_LINE.match(line)
         if m:
             seen, side = True, float(m.group(2))
@@ -136,7 +147,7 @@ def parse_dump(text):
                 # the part id ABL orders take (coreAttack); older dumps lack it
                 obj['id'] = int(m.group(9))
             objects.append(obj)
-    return {'side': side, 'objects': objects, 'expected': expected} if seen else None
+    return {'side': side, 'objects': objects, 'expected': expected, 'offmap': offmap} if seen else None
 
 
 def _label(obj):
@@ -172,6 +183,13 @@ def catalogue_entry(name, facts, dump, reason=None):
     if dump and dump['side']:
         entry['side'] = dump['side']
     entry['objects'] = objects
+    # which starts are in the off-map strip, when the game reported it
+    # (None: a game without MC2_OFFMAP_REPORT, so unknown)
+    offmap = dump.get('offmap') if dump else None
+    if offmap is not None:
+        entry['starts'] = [dict(s, offmap=any(abs(s['x'] - x) <= OFFMAP_TOLERANCE and
+                                              abs(s['y'] - y) <= OFFMAP_TOLERANCE for x, y in offmap))
+                           for s in entry['starts']]
     entry['buildings_total'] = sum(1 for o in objects if o['kind'] == 'building')
     entry['turrets_total'] = sum(1 for o in objects if o['kind'] == 'turret')
     expected = dump.get('expected') if dump else None
@@ -280,7 +298,7 @@ def game_dir_problem(game_dir):
 def dump_mission(game_dir, name, log_path, frames=3, timeout=180):
     """Run a mission headless with MC2_DUMP_OBJECTS=1; the log text."""
     env = dict(os.environ, LIBGL_ALWAYS_SOFTWARE='1', SDL_AUDIODRIVER='dummy',
-               MC2_STOP_EXITS='1', MC2_DUMP_OBJECTS='1')
+               MC2_STOP_EXITS='1', MC2_DUMP_OBJECTS='1', MC2_OFFMAP_REPORT='1')
     cmd = ['xvfb-run', '-a', '-s', '-screen 0 800x600x24',
            './mc2', '-mission', name, '-autoexit', str(frames)]
     try:

@@ -261,6 +261,9 @@ def resolve(spec, catalogue, units):
         if isinstance(at, int):
             if not 0 <= at < len(entry['starts']):
                 raise SpecError('%s: map %s has starts 0 to %d' % (where, m['map'], len(entry['starts']) - 1))
+            if entry['starts'][at].get('offmap'):
+                raise SpecError('%s: start %d of map %s is in the off-map strip along the edge, '
+                                'where units cannot move: pick another' % (where, at, m['map']))
             x, y = entry['starts'][at]['x'], entry['starts'][at]['y']
         else:
             x, y = _point(at, '%s: at' % where)
@@ -355,7 +358,8 @@ def resolve(spec, catalogue, units):
             if o.get('approach') is not None:
                 ob['approach'] = _point(o['approach'], '%s: approach' % where)
             else:
-                near = min(entry['starts'], key=lambda s: (s['x'] - b['x']) ** 2 + (s['y'] - b['y']) ** 2)
+                onmap = [s for s in entry['starts'] if not s.get('offmap')] or [{'x': 1e9, 'y': 1e9}]
+                near = min(onmap, key=lambda s: (s['x'] - b['x']) ** 2 + (s['y'] - b['y']) ** 2)
                 dist = ((near['x'] - b['x']) ** 2 + (near['y'] - b['y']) ** 2) ** 0.5
                 if dist > MAX_APPROACH:
                     raise SpecError('%s: the nearest known-passable start is %.0f m from the %s; '
