@@ -1,1 +1,4 @@
 *.zip filter=lfs diff=lfs merge=lfs -text
+
+# 中文文本表必须保持 LF：引擎按 \n 切行，CRLF 会把 \r 留在字符串末尾
+tools_zh/*.txt text eol=lf

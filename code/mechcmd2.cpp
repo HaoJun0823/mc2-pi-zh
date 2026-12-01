@@ -901,6 +901,49 @@ extern MidLevelRenderer::MLRClipper * theClipper;
 bool gameStarted = false;
 static bool takeResumeSave(char* name, size_t nameSize, char* loadPath, size_t pathSize);
 
+//---------------------------------------------------------------------------
+// The engine keeps localised text as UTF-8.  The old ANSI entry point hands
+// those bytes to the system code page, which turns a chinese message into a
+// wall of mojibake.  Show it through the wide entry point instead.  Text that
+// is not valid UTF-8 is taken to be stock Big5 text from the taiwanese
+// resource DLL and decoded as code page 950.
+//---------------------------------------------------------------------------
+#ifdef PLATFORM_WINDOWS
+static bool mc2TextToWide(const char* src, wchar_t* dst, int cap)
+{
+	const int len = (int)strlen(src) + 1;
+	UINT cp = CP_UTF8;
+	int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, src, len, NULL, 0);
+	if (n <= 0 || n > cap)
+	{
+		cp = 950;
+		n = MultiByteToWideChar(cp, 0, src, len, NULL, 0);
+	}
+	if (n <= 0 || n > cap)
+		return false;
+	const DWORD flags = (cp == CP_UTF8) ? MB_ERR_INVALID_CHARS : 0;
+	return MultiByteToWideChar(cp, flags, src, len, dst, cap) > 0;
+}
+
+static int mc2MessageBox(const char* text, const char* caption, UINT type)
+{
+	static wchar_t wideText[16384];
+	static wchar_t wideCaption[1024];
+	if (!text)
+		text = "";
+	if (!caption)
+		caption = "";
+	if (mc2TextToWide(text, wideText, 16384) && mc2TextToWide(caption, wideCaption, 1024))
+		return MessageBoxW(NULL, wideText, wideCaption, type);
+	return MessageBox(NULL, text, caption, type);
+}
+#else
+static int mc2MessageBox(const char* text, const char* caption, UINT type)
+{
+	return MessageBox(NULL, text, caption, type);
+}
+#endif
+
 void __stdcall InitializeGameEngine()
 {
     // sebi WTF? do we ned to do it for InitDW?
@@ -942,7 +985,7 @@ void __stdcall InitializeGameEngine()
    		char caption[1024];
    		cLoadString(IDS_SWAPFILE_CAPTION,caption,1023);
 
-   		MessageBox(NULL,msg,caption,MB_OK | MB_ICONWARNING);
+   		mc2MessageBox(msg,caption,MB_OK | MB_ICONWARNING);
 
    		gos_TerminateApplication();
    		return;
@@ -975,7 +1018,7 @@ void __stdcall InitializeGameEngine()
 		char msg[2048];
 		cLoadString(IDS_GAME_HDSPACE_ERROR,title,255);
 		cLoadString(IDS_GAME_HDSPACE_MSG,msg,2047);
-		DWORD result = MessageBox(NULL,msg,title,MB_OKCANCEL | MB_ICONWARNING);
+		DWORD result = mc2MessageBox(msg,title,MB_OKCANCEL | MB_ICONWARNING);
 		if (result == IDCANCEL)
 			ExitGameOS();
 	}
@@ -999,7 +1042,7 @@ void __stdcall InitializeGameEngine()
 			char msg[2048];
 			cLoadString(IDS_GAME_ERROR,title,255);
 			cLoadString(IDS_GAME_VOODOO3,msg,2047);
-			MessageBox(NULL,msg,title,MB_OK | MB_ICONWARNING);
+			mc2MessageBox(msg,title,MB_OK | MB_ICONWARNING);
 			ExitGameOS();
 		}
 	}
@@ -1887,7 +1930,7 @@ void __stdcall InitializeGameEngine()
 		cLoadString(IDS_SNIFFER_INIT_MSG,msgBuffer,4095);
 		cLoadString(IDS_SNIFFER_INIT_TITLE,msgTitle,1023);
 
-		MessageBox(NULL,msgBuffer,msgTitle,MB_OK);
+		mc2MessageBox(msgBuffer,msgTitle,MB_OK);
 
         HGOSWINDOW win = gos_CreateWindow(Environment.screenWidth, Environment.screenHeight, 24, Environment.displayIndex);
         if(!win)
@@ -2672,7 +2715,7 @@ void __stdcall DoGameLogic()
 				cLoadString(IDS_SNIFFER_DONE_MSG,msgBuffer,4095);
 				cLoadString(IDS_SNIFFER_INIT_TITLE,msgTitle,1023);
 
-				MessageBox(NULL,msgBuffer,msgTitle,MB_OK);
+				mc2MessageBox(msgBuffer,msgTitle,MB_OK);
 
 				gos_TerminateApplication();
 			}
