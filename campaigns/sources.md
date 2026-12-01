@@ -31,11 +31,11 @@ them is committed. Facts are paraphrased and cited by book and page
 | *Experimental Technical Readout: The Clans* | PDF | to check | Clan designs |
 | *Age of War* | PDF | to check | Early era |
 | *BattleTech Universe Guide* | PDF | to check | Overview of the setting |
-| Classic BattleTech novels 1 to 39 | epub | yes | Characters and voice. The Christifori novels (*Roar of Honor*, *By Blood Betrayed*) are **not** among them |
+| Classic BattleTech novels 1 to 39 | epub | yes | Characters and voice |
+| *Measure of a Hero* (Blaine Lee Pardoe), in `Books/` | epub | yes | The novel of the Thorin revolt, Oct 3062 to Feb 3063: the Thorin campaign's detail (added 2026-12-01). Its scene datelines (place, date) map the story; a script lists them and searches by keyword without copying prose |
 
 ## Missing for the Thorin campaign
 
-- The Christifori novels, which Sarna uses for Luther Fisk, Katya Chaffee,
-  Andrea Christifori and the Odessa episode.
+- The later Christifori novels (Odessa and after), for a sequel.
 - A *Field Manual* or unit sourcebook with the Fifteenth Arcturan Guards'
   equipment.

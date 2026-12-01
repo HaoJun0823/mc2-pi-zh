@@ -23,19 +23,47 @@ a family wound under the politics.
 
 | Beat | Mission | Date | What it does to the story |
 |---|---|---|---|
-| Setup | 1. **Payday** | Dec 3062 | The raid on the LAAF payroll. The money goes to Thorin's people, and the legend begins |
-| Turn | 2. **The Ruins** | First week of Jan 3063 | Blucher finds the base in the university ruins and attacks; the militia's turncoats have sabotaged his ammunition. Blucher runs, leaving half his mechs as salvage: the militia can fight now |
-| Escalation | 3. **Blind the Eye** | Jan 3063 | The militia strikes first: a raid on a satellite downlink station, blinding Blucher's surveillance before the move off-world |
-| Climax | 4. **Calenaton** | Jan 3063 | Off-world: the strike on the Second Battalion at Muphrid's Calenaton Spaceport before it can reinforce Blucher. Destroy a DropShip, and the battalion surrenders |
-| Ending | (narrated) | to 2 Feb 3063 | The Trojan Horse: the militia lands on Thorin in the Guards' own DropShips, and Blucher surrenders |
+| Setup | 1. **Blind the Eye** | 8 Dec 3062 | The revolt begins: while the militia frees the prisoners, the lance blinds Blucher's satellites |
+| Rising | 2. **Payday** | 23 Dec 3062 | The raid on the LAAF payroll in the Gauley River Valley. The money goes to Thorin's people, and the legend begins |
+| Turn | 3. **The Ruins** | 7 to 11 Jan 3063 | Blucher finds the base in the university ruins and attacks; the militia's turncoats have sabotaged his ammunition. Blucher runs, leaving half his mechs as salvage: the militia can fight now |
+| Climax | 4. **Calenaton** | 22 Jan 3063 | Off-world: the strike on the Second Battalion at Muphrid's Calenaton Spaceport before it can reinforce Blucher. Destroy a DropShip, and the battalion surrenders |
+| Ending | (narrated) | 2 Feb 3063 | The Trojan Horse: the militia lands at Ecol City Spaceport in the Guards' own DropShips; a running fight through the streets to Blucher's fort [MoaH], and he surrenders |
 
 ## Missions
 
-### 1. Payday (raid)
+### 1. Blind the Eye (raid on buildings)
 
-- **Map:** a road through Thorin's woods: a temperate map with a road
-  (mc2_04 or mc2_22).
+The night the revolt begins, 8 December 3062 [MoaH]: while the militia
+frees the political prisoners in Ecol City as a diversion [FCW],
+Christifori's lance shoots up the satellite dishes and antennas on a
+building's roof [MoaH], blinding Blucher's surveillance (two downlink
+stations destroyed, [FCW]). The user chose to play it (2026-12-01).
+
+- **Map:** Ecol City's edge at night: a base or city map with sensor
+  towers (the dishes) and a power generator (mc2_16 or mc2_15, from the
+  catalogue; few turrets near the targets, as the first mission).
 - **Player:** a light-to-medium lance bought with the starting cash.
+- **Objectives:**
+  1. Reach the station's perimeter (reach).
+  2. Destroy the uplink dishes and the station's control building (destroy
+     buildings).
+  3. Secondary: the station's power plant survives, so the town below keeps
+     its lights (must survive; the militia keeps the people on side)
+     **(invented)**.
+  4. Extract before the Guards' response force arrives (reach; a wave
+     released when the dishes fall).
+- **Enemy:** the station's turrets and a garrison lance (Hollander,
+  Starslayer, armour; regular); the response force, a Hunchback and a
+  Wolfhound (green), released by objective 2.
+- **Beats:** a night approach, the station's lights, the dishes falling, the
+  response force on the radio, the run.
+
+### 2. Payday (raid)
+
+- **Map:** the Gauley River Valley below the Lake Gauley dam, forty
+  kilometres north of Ecol City [MoaH]: a temperate map with a river and
+  a road (mc2_22 or mc2_04).
+- **Player:** the lance, perhaps one more mech from mission 1's pay.
 - **Objectives:**
   1. Reach the ambush point on the road (reach).
   2. Destroy the convoy's escort (destroy units: two light mechs and armour).
@@ -52,7 +80,7 @@ a family wound under the politics.
 - **Voice:** Christifori briefs; Chaffee on the radio; Blucher once, on an
   intercepted channel.
 
-### 2. The Ruins (defend, then counter-attack)
+### 3. The Ruins (defend, then counter-attack)
 
 - **Map:** the Star League-era university ruins in the Remington Forest: a
   dark forest map (mc2_19, mc2_21 or mc2_23) or the ruin grid of mc2_16.
@@ -63,40 +91,17 @@ a family wound under the politics.
   2. Destroy the assault's first wave (destroy units).
   3. Counter-attack: when the Guards' ammunition fails (a scripted beat, on
      a flag), drive them off (destroy units).
-  4. Secondary: Blucher's command mech (Cyclops) is driven off; it
+  4. Secondary: Blucher's Atlas is driven off; it
      withdraws, he escapes (canon), and the rest left on the field are
      salvage.
 - **Enemy:** a Guards company in two waves: 2 Bushwacker, Enfield,
-  Starslayer, then a Zeus, a Catapult and Blucher's Cyclops (regular). The
+  Starslayer, then a Zeus, a Catapult and Blucher in his Atlas [MoaH]
+  (regular). The
   sabotage: their missiles and autocannon do little or nothing (see gaps).
 - **Beats:** quiet ruins, the alarm, the Guards' opening barrage falling
   short, the turn when their weapons fail, Blucher's retreat.
 - **Economy:** canon says almost half of Blucher's mechs were left behind:
   the salvage screen is the reward.
-
-### 3. Blind the Eye (raid on buildings)
-
-Canon has the militia destroying two of the satellite downlink stations
-before the Muphrid strike; the user chose to play it (2026-12-01).
-
-- **Map:** a downlink station in the hills: a temperate or rocky map with a
-  small base (mc2_07, mc2_15 or mc2_17; one with dish or tower buildings,
-  to check in the catalogue).
-- **Player:** the lance with mission 2's salvage.
-- **Objectives:**
-  1. Reach the station's perimeter (reach).
-  2. Destroy the uplink dishes and the station's control building (destroy
-     buildings).
-  3. Secondary: the station's power plant survives, so the town below keeps
-     its lights (must survive; the militia keeps the people on side)
-     **(invented)**.
-  4. Extract before the Guards' response force arrives (reach; a wave
-     released when the dishes fall).
-- **Enemy:** the station's turrets and a garrison lance (Hollander,
-  Starslayer, armour; regular); the response force, a Bushwacker and a
-  Zeus (regular), released by objective 2.
-- **Beats:** a night approach, the station's lights, the dishes falling, the
-  response force on the radio, the run.
 
 ### 4. Calenaton (base assault)
 
@@ -135,19 +140,19 @@ group" item stays open for a later campaign.
 
 Look sheets: Flash, Chopper and Hacksaw exist (testbed). New sheets:
 Christifori, Chaffee, Blucher, and the Guards' paint scheme (a Bushwacker
-and a Cyclops in Fifteenth Arcturan Guards colours) next to the militia's.
+and an Atlas in Fifteenth Arcturan Guards colours) next to the militia's.
 
 ## Economy
 
 Prices from the game data (bible). The testbed lesson: size the starting
 cash from the lance the first mission is balanced for.
 
-| | Mission 1 | Mission 2 | Mission 3 | Mission 4 |
+| | 1. Blind the Eye | 2. Payday | 3. The Ruins | 4. Calenaton |
 |---|---|---|---|---|
-| Expected player lance | three of Wolfhound, Hunchback, Bushwacker, UrbanMech | the same, maybe one more | add salvage from mission 2 (Enfield, Bushwacker, perhaps a Zeus) | the best four the drop weight allows |
-| C-Bills | 160,000 at the start | + mission 1 rewards (about 80,000; the payroll itself goes to the people) | + mission 2 rewards (about 100,000) | + mission 3 rewards (about 90,000) |
-| On sale | UrbanMech, Flea, Werewolf, Wolfhound, Hunchback, Bushwacker | + Enfield, JagerMech | + Starslayer | + Catapult |
-| Drop weight | 160 t | 200 t | 220 t | 250 t |
+| Expected player lance | three of Wolfhound, Hunchback, Bushwacker, UrbanMech | the same, maybe one more | the same | add salvage from The Ruins (Enfield, Bushwacker, perhaps a Zeus) |
+| C-Bills | 160,000 at the start | + mission 1 rewards (about 70,000) | + mission 2 rewards (about 80,000; the payroll itself goes to the people) | + mission 3 rewards (about 100,000) and the salvage |
+| On sale | UrbanMech, Flea, Werewolf, Wolfhound, Hunchback, Bushwacker | + Enfield | + JagerMech | + Starslayer, Catapult |
+| Drop weight | 160 t | 180 t | 200 t | 250 t |
 
 Mission 1's lance: Wolfhound 39,350 + Hunchback 35,750 + Bushwacker 54,550
 + UrbanMech 26,600 = 156,250 for 170 t; with a 160 t drop weight the player
@@ -157,13 +162,13 @@ fields three of the four, or swaps the UrbanMech for a Flea (150 t).
 
 | | Player (drop weight) | Enemy | Skill | Notes |
 |---|---|---|---|---|
-| 1 | 160 t | escort 70 t + 4 armour; then 135 t | green, then regular | the waves arrive one at a time |
-| 2 | 200 t | 210 t, then 235 t | regular | even on paper; the sabotage tips it, and the ruins give cover |
-| 3 | 220 t | turrets + 85 t + armour; then 135 t | regular | the response force arrives after the dishes fall |
+| 1 | 160 t | turrets + garrison 85 t + armour; then 85 t | regular, then green | a night raid; the response arrives after the dishes fall |
+| 2 | 180 t | escort 70 t + 4 armour; then 135 t | green, then regular | the waves arrive one at a time |
+| 3 | 200 t | 210 t, then 245 t with Blucher's Atlas | regular | even on paper; the sabotage tips it, and the ruins give cover |
 | 4 | 250 t | turrets + 200 t on duty + waves | veteran, regular | the player chooses the landing; the enemy is unready |
 
-First mission easiest; each adds a new kind of objective (raid, defend and
-counter-attack, raid on buildings, assault).
+First mission easiest; each adds a new kind of objective (raid on
+buildings, convoy raid, defend and counter-attack, assault).
 
 ## What the build needs (gaps, for stage 5)
 
@@ -201,12 +206,20 @@ counter-attack, raid on buildings, assault).
 - **The sourcebook wins over Sarna** (the user's collection, 2026-12-01):
   the design follows *The FedCom Civil War* pp. 34-35. This changed mission
   2 (a defence the militia wins, not an escape) and mission 3 (Calenaton,
-  not a chase through Ecol City, which the sourcebook does not have).
+  not a chase through Ecol City, which the sourcebook does not have; the novel does, see the open question).
 
 - **Four missions** (the user, 2026-12-01): Payday, The Ruins, Blind the
   Eye, Calenaton. Blind the Eye is played, not optional: the canon order
   has the downlink stations destroyed before the Muphrid strike, so it is
   linear, and the Calenaton variants are not needed.
+- **Date order** (from the novel, 2026-12-01): Blind the Eye moves to
+  first, the night the revolt begins.
 - **Provisional, until the user says otherwise:** Christifori stays off the
   battlefield (radio only), and Luther Fisk is left out (he is not in the
   sourcebook).
+
+## Open questions for the user
+
+1. The novel's finale is a street fight through Ecol City after the Trojan
+   Horse landing, with Blucher in his Atlas. Make it a fifth mission, or
+   keep it as the narrated ending?
