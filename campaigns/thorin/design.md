@@ -25,7 +25,8 @@ a family wound under the politics.
 |---|---|---|---|
 | Setup | 1. **Payday** | Dec 3062 | The raid on the LAAF payroll. The money goes to Thorin's people, and the legend begins |
 | Turn | 2. **The Ruins** | First week of Jan 3063 | Blucher finds the base in the university ruins and attacks; the militia's turncoats have sabotaged his ammunition. Blucher runs, leaving half his mechs as salvage: the militia can fight now |
-| Climax | 3. **Calenaton** | Jan 3063 | Off-world: the strike on the Second Battalion at Muphrid's Calenaton Spaceport before it can reinforce Blucher. Destroy a DropShip, and the battalion surrenders |
+| Escalation | 3. **Blind the Eye** | Jan 3063 | The militia strikes first: a raid on a satellite downlink station, blinding Blucher's surveillance before the move off-world |
+| Climax | 4. **Calenaton** | Jan 3063 | Off-world: the strike on the Second Battalion at Muphrid's Calenaton Spaceport before it can reinforce Blucher. Destroy a DropShip, and the battalion surrenders |
 | Ending | (narrated) | to 2 Feb 3063 | The Trojan Horse: the militia lands on Thorin in the Guards' own DropShips, and Blucher surrenders |
 
 ## Missions
@@ -73,7 +74,31 @@ a family wound under the politics.
 - **Economy:** canon says almost half of Blucher's mechs were left behind:
   the salvage screen is the reward.
 
-### 3. Calenaton (base assault)
+### 3. Blind the Eye (raid on buildings)
+
+Canon has the militia destroying two of the satellite downlink stations
+before the Muphrid strike; the user chose to play it (2026-12-01).
+
+- **Map:** a downlink station in the hills: a temperate or rocky map with a
+  small base (mc2_07, mc2_15 or mc2_17; one with dish or tower buildings,
+  to check in the catalogue).
+- **Player:** the lance with mission 2's salvage.
+- **Objectives:**
+  1. Reach the station's perimeter (reach).
+  2. Destroy the uplink dishes and the station's control building (destroy
+     buildings).
+  3. Secondary: the station's power plant survives, so the town below keeps
+     its lights (must survive; the militia keeps the people on side)
+     **(invented)**.
+  4. Extract before the Guards' response force arrives (reach; a wave
+     released when the dishes fall).
+- **Enemy:** the station's turrets and a garrison lance (Hollander,
+  Starslayer, armour; regular); the response force, a Bushwacker and a
+  Zeus (regular), released by objective 2.
+- **Beats:** a night approach, the station's lights, the dishes falling, the
+  response force on the radio, the run.
+
+### 4. Calenaton (base assault)
 
 - **Map:** Calenaton Spaceport on Muphrid: a base or city map with landing
   pads (mc2_08, mc2_11 or mc2_24; one with DropShip models, to check).
@@ -92,17 +117,10 @@ a family wound under the politics.
   land on Thorin; Blucher, seeing it, surrenders on 2 February 3063, and
   his troops leave the planet unarmed.
 
-## Branching (optional)
+## Branching
 
-Canon also has the militia destroying two satellite downlink stations
-before Calenaton. That fits as an optional mission:
-
-- **Between 2 and 3:** **Blind the Eye**, a raid on a downlink station
-  (destroy buildings, then reach extraction). Played, it pays and the
-  Calenaton defences are the base set; skipped, Calenaton has an extra
-  enemy lance (Blucher's satellites warned it). The engine carries money and
-  mechs between missions, not world state, so the consequence needs two
-  variants of Calenaton chosen by which group the player completed.
+None: the four missions follow canon in order. The checklist's "branching
+group" item stays open for a later campaign.
 
 ## Cast and voices
 
@@ -124,12 +142,12 @@ and a Cyclops in Fifteenth Arcturan Guards colours) next to the militia's.
 Prices from the game data (bible). The testbed lesson: size the starting
 cash from the lance the first mission is balanced for.
 
-| | Mission 1 | Mission 2 | Mission 3 |
-|---|---|---|---|
-| Expected player lance | three of Wolfhound, Hunchback, Bushwacker, UrbanMech | the same, maybe one more | add salvage from mission 2 (Enfield, Bushwacker, perhaps a Zeus) |
-| C-Bills | 160,000 at the start | + mission 1 rewards (about 80,000; the payroll itself goes to the people) | + mission 2 rewards (about 100,000) |
-| On sale | UrbanMech, Flea, Werewolf, Wolfhound, Hunchback, Bushwacker | + Enfield, JagerMech | + Starslayer, Catapult |
-| Drop weight | 160 t | 200 t | 240 t |
+| | Mission 1 | Mission 2 | Mission 3 | Mission 4 |
+|---|---|---|---|---|
+| Expected player lance | three of Wolfhound, Hunchback, Bushwacker, UrbanMech | the same, maybe one more | add salvage from mission 2 (Enfield, Bushwacker, perhaps a Zeus) | the best four the drop weight allows |
+| C-Bills | 160,000 at the start | + mission 1 rewards (about 80,000; the payroll itself goes to the people) | + mission 2 rewards (about 100,000) | + mission 3 rewards (about 90,000) |
+| On sale | UrbanMech, Flea, Werewolf, Wolfhound, Hunchback, Bushwacker | + Enfield, JagerMech | + Starslayer | + Catapult |
+| Drop weight | 160 t | 200 t | 220 t | 250 t |
 
 Mission 1's lance: Wolfhound 39,350 + Hunchback 35,750 + Bushwacker 54,550
 + UrbanMech 26,600 = 156,250 for 170 t; with a 160 t drop weight the player
@@ -141,21 +159,33 @@ fields three of the four, or swaps the UrbanMech for a Flea (150 t).
 |---|---|---|---|---|
 | 1 | 160 t | escort 70 t + 4 armour; then 135 t | green, then regular | the waves arrive one at a time |
 | 2 | 200 t | 210 t, then 235 t | regular | even on paper; the sabotage tips it, and the ruins give cover |
-| 3 | 240 t | turrets + 200 t on duty + waves | veteran, regular | the player chooses the landing; the enemy is unready |
+| 3 | 220 t | turrets + 85 t + armour; then 135 t | regular | the response force arrives after the dishes fall |
+| 4 | 250 t | turrets + 200 t on duty + waves | veteran, regular | the player chooses the landing; the enemy is unready |
 
 First mission easiest; each adds a new kind of objective (raid, defend and
-counter-attack, assault).
+counter-attack, raid on buildings, assault).
 
 ## What the build needs (gaps, for stage 5)
 
 1. **Several missions in one `campaign.fit`**, installed under its own name
    (`thorin.fit`), with purchase lists per mission.
-2. **New objective kinds:** units or buildings that must survive; a timed
-   objective (the DropShip lifting off); an enemy that withdraws on a flag
-   (Blucher).
-3. **Dud ammunition** for mission 2's Guards: check whether a mission part
-   can set a variant or ammunition; otherwise variants without missiles or
-   autocannon, or a scripted withdrawal when the counter-attack starts.
+2. **New objective kinds**, all expressible with the engine's own
+   conditions (`code/objective.cpp`; an objective succeeds when all its
+   conditions do, fails when one fails or when all its failure conditions
+   succeed):
+   - capture the payroll trucks: `CaptureSpecificUnit` (stock mc2_03 uses it)
+   - something that must survive: a failure condition
+     `DestroySpecificStructure` / `DestroySpecificEnemyUnit` on it
+   - a deadline (the DropShip lifting off): a failure condition
+     `ElapsedMissionTime`
+   - Blucher escaping: `DeadOrFledSpecificEnemyUnit`, with a brain that
+     withdraws on a flag
+3. **Dud ammunition** for mission 2's Guards: a mission part sets
+   `VariantNumber`, `Damage` and paint colours, so the Guards can field
+   variants without missiles or autocannon (to check in the mech CSVs), or
+   arrive damaged; otherwise a scripted withdrawal when the counter-attack
+   starts. The paint colours also give the false-colours DropShips' crews
+   the right scheme.
 4. **A reused map's own turrets** removed or set to the right team (tb_02).
 5. **DropShips as buildings** on the Calenaton map (find a stock map that has
    them).
@@ -173,11 +203,10 @@ counter-attack, assault).
   2 (a defence the militia wins, not an escape) and mission 3 (Calenaton,
   not a chase through Ecol City, which the sourcebook does not have).
 
-## Open questions for the user
-
-1. Christifori off the battlefield (radio only), as here, or on the field
-   in a stand-in mech?
-2. The optional **Blind the Eye** mission: build it, or keep this first
-   campaign at three?
-3. Luther Fisk is in Sarna (from the novels) but not in the sourcebook:
-   leave him out, as here, or give him an invented appearance?
+- **Four missions** (the user, 2026-12-01): Payday, The Ruins, Blind the
+  Eye, Calenaton. Blind the Eye is played, not optional: the canon order
+  has the downlink stations destroyed before the Muphrid strike, so it is
+  linear, and the Calenaton variants are not needed.
+- **Provisional, until the user says otherwise:** Christifori stays off the
+  battlefield (radio only), and Luther Fisk is left out (he is not in the
+  sourcebook).
