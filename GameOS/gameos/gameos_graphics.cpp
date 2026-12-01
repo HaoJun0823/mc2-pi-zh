@@ -2322,7 +2322,12 @@ int findTextBreak(const char* text, const int count, const gosFont* font, const 
         int cur_width = 0;
         int bp = 0;
         while(bp < break_pos) {
-            int step = 1;
+            // zhUtf8Next() advances the offset itself (pos += 1..4), so the
+            // cursor must start at 0.  Starting it at 1 made every step 4
+            // bytes instead of 3 for CJK, mis-decoding the rest of the run
+            // and under-reporting the width (centring then pushed the text
+            // off the right edge).
+            int step = 0;
             uint32_t cp = zhUtf8Next(text + pos + bp, break_pos - bp, step);
             cur_width += font->getCharAdvance((int)cp);
             bp += step;
@@ -2480,10 +2485,23 @@ void gosRenderer::drawText(const char* text) {
     const int font_height = font->getMaxCharHeight();
     const int font_ascent = font->getFontAscent();
 
-    const int region_width = getTextRegionWidth();
+    int region_width = getTextRegionWidth();
     const int region_height = getTextRegionHeight();
 
+    // ZH_PATCH: the stock legal-text object is laid out for a wider frame than
+    // the one MC2 actually renders at, so its right edge (left + width) can sit
+    // outside the logical framebuffer.  Centring inside such a region pushes
+    // the string past the right edge of the screen.  Clamp the region to the
+    // framebuffer when it overflows (keeps the same left edge, so nothing but
+    // over-wide regions is affected).
+    if(width_ > 0 && curTextLeft_ + region_width > width_) {
+        const int clamped = width_ - curTextLeft_;
+        if(clamped >= 64)
+            region_width = clamped;
+    }
+
     const int num_lines = calcTextHeight(text, count, font, region_width);
+
     if(ta.WrapType == 3) { // center in Y direction as well
         y += (region_height - num_lines * font_height) / 2;
     }
@@ -2494,6 +2512,7 @@ void gosRenderer::drawText(const char* text) {
 
         x = start_x;    
         int num_chars = findTextBreak(text + pos, count - pos, font, region_width, &str_width);
+
 
         // WrapType		- 0=Left aligned, 1=Right aligned, 2=Centered, 3=Centered in region (X and Y)
         switch(ta.WrapType) {
@@ -3093,9 +3112,9 @@ gosFont* gosFont::load(const char* fontFile) {
             ttf = "C:/Windows/Fonts/msyhbd.ttc";   // bold: stock msyh is too thin at 8px UI scale
         int px = 18;
         const char* sz = getenv("MC2_ZH_SIZE");
-        if(sz && *sz)
+        if(sz && *sz) {
             px = atoi(sz);
-        else {
+        } else {
             // Derive the pixel size from the stock font name (AgencyFB17 ->
             // 17, ArialNarrow8 -> 8).  English keeps each size in its own
             // .glyph atlas; forcing every font to one TTF size made the
@@ -3109,6 +3128,8 @@ gosFont* gosFont::load(const char* fontFile) {
             }
             if(digits)
                 px = atoi(digits);
+            else if(fname[0] & 0x80)
+                px = 12;   // localized DLL fonts: small legal/copyright text
         }
         if(px < 6 || px > 40)
             px = 18;
@@ -3880,7 +3901,7 @@ void __stdcall gos_TextStringLength( DWORD* Width, DWORD* Height, const char *fm
     const int total_len = (int)strlen(text);
     int off = 0;
     while(off < total_len) {
-        int step = 1;
+        int step = 0;   // see findTextBreak(): zhUtf8Next advances it itself
         const uint32_t cp = zhUtf8Next(text + off, total_len - off, step);
         if(cp == '\n') {
             num_newlines++;
