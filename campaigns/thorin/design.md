@@ -166,10 +166,18 @@ objective (raid, defend and withdraw, assault).
    tb_02).
 4. **The starting cash computed** from the lance a mission is balanced for.
 
+## Decisions
+
+- **The player's lance is the stock pilots recast** (the user, 2026-12-01):
+  Flash, Chopper and Hacksaw as Thorin militia, keeping their stock
+  portraits and videos, their Kokoro voices and their reference sheets
+  (`campaigns/testbed/media/`). The purchase lists offer them and other
+  stock pilots; the briefings treat them as militia volunteers, and their
+  backstories stay unspoken (none is canon for Thorin).
+
 ## Open questions for the user
 
-1. The player's lance: the stock pilots (Flash, Chopper, Hacksaw) recast as
-   Thorin militia, as here, or new named characters?
+1. ~~The player's lance~~: decided, see above.
 2. Christifori off the battlefield (radio only), as here, or in the finale
    in a stand-in mech?
 3. The optional Muphrid branch: build it, or keep this first campaign
