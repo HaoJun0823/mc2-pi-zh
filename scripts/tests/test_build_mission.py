@@ -5,6 +5,7 @@ Run: python3 -m unittest discover -s scripts/tests
 """
 
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -423,6 +424,25 @@ class Kinds(unittest.TestCase):
         with self.assertRaises(bm.SpecError) as cm:
             self.guards('brain = "guard"\nwithdraw = "nothing"\nexit = [0, 0]\n')
         self.assertIn('not an objective', str(cm.exception))
+
+    def test_autoplay_fits_the_engines_state_limit(self):
+        # nine states per fsm (MAX_STATE_HANDLES_PER_MODULE 10, handle 0
+        # unused): one state per objective, captures and approaches inside it
+        self.fit(SPEC.replace('kind = "destroy_units"\nunits = "wave"', 'kind = "capture_units"\nunits = "wave"'),
+                 autoplay=True)
+        auto = self.files['data/missions/warriors/t1_autoplay.abl']
+        self.assertLessEqual(len(re.findall(r'^state ', auto, re.M)), bm.MAX_FSM_STATES)
+        self.assertNotIn('state s1a', auto)
+        self.assertIn('state start;', auto)
+
+    def test_autoplay_refuses_more_objectives_than_states(self):
+        extra = ''.join('[[objective]]\nid = "r%d"\nkind = "reach"\narea = [%d, 300]\n\n' % (k, 100 * k)
+                        for k in range(4))
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(SPEC.replace('[purchase]', extra + '[purchase]'), autoplay=True)
+        self.assertIn('autoplay', str(cm.exception))
+        files, _ = self.t.build(SPEC.replace('[purchase]', extra + '[purchase]'))   # fine without autoplay
+        self.assertNotIn('data/missions/warriors/t1_autoplay.abl', files)
 
     def test_autoplay_captures_by_part_id(self):
         self.fit(SPEC.replace('kind = "destroy_units"\nunits = "wave"', 'kind = "capture_units"\nunits = "wave"'),

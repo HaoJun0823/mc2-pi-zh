@@ -81,6 +81,10 @@ GROUP_KINDS = {'destroy_units': (3, 'DestroySpecificEnemyUnit'),
                'drive_off': (13, 'DeadOrFledSpecificEnemyUnit')}
 # part ids of movers (GameObjectManager::calcPartId, code/unitdesg.h)
 BRAINS = ('guard', 'wave', 'convoy')
+# states one fsm may have: MAX_STATE_HANDLES_PER_MODULE is 10 and handle 0 is
+# never used (mclib/ablenv.h, ablrtn.cpp; its error message says 19)
+MAX_FSM_STATES = 9
+AUTOPLAY_FIXED_STATES = 3     # noWeapons, attack, done
 MAX_PATROL_POINTS = 60      # corebrain.abx
 MIN_MOVER_PART_ID, MAX_MOVERGROUPS, MAX_MOVERGROUP_COUNT_START = 512, 16, 12
 # ids become ABL module, fsm and file names
@@ -844,9 +848,18 @@ def render_autoplay(name, objectives):
                 a = by_id[a]['after']
     # a protect objective succeeds when the one it waits on does: nothing to play
     steps = [o for o in objectives if (not o['secondary'] or o['id'] in needed) and o['kind'] != 'protect']
+    if len(steps) + AUTOPLAY_FIXED_STATES > MAX_FSM_STATES:
+        raise SpecError('autoplay plays at most %d objectives (one ABL state each, %d states per script); '
+                        'this mission has %d to play' % (MAX_FSM_STATES - AUTOPLAY_FIXED_STATES,
+                                                         MAX_FSM_STATES, len(steps)))
+    # one state per objective, the first named start: an order that has
+    # finished is skipped when its state runs again (ablxstmt.cpp), so a
+    # state can chain orders (walk, then attack; capture one unit, then the
+    # next), and coming back from the attack state resumes where it was
+    name_of = lambda k: 'start' if k == 0 else 's%d' % k  # noqa: E731
     states, checks, inits = [], [], []
     for k, o in enumerate(steps):
-        nxt = 's%d' % (k + 1) if k + 1 < len(steps) else 'done'
+        nxt = name_of(k + 1) if k + 1 < len(steps) else 'done'
         px, py = o['x'], o['y']
         if o['kind'] == 'destroy_units':
             # a wave that marches on one objective's area comes to the
@@ -885,10 +898,9 @@ def render_autoplay(name, objectives):
             ax, ay = o.get('approach') or (o['x'], o['y'])
             inits.append('		approach%d[0] = %.1f;\n		approach%d[1] = %.1f;\n		approach%d[2] = 0;'
                          % (k, ax, k, ay, k))
-            order = ('		coreMoveTo(approach%d, 0);\n		resetOrders(1);\n		trans s%da;' % (k, k))
-            states.append('state s%da;\n	code\n		update;\n'
-                          '		coreAttack(%s, TACORDER_PARAM_PURSUE + TACORDER_PARAM_OBLITERATE);\n'
-                          '		resetOrders(1);\n		trans %s;\nendstate;\n' % (k, target, nxt))
+            order = ('		coreMoveTo(approach%d, 0);\n'
+                     '		coreAttack(%s, TACORDER_PARAM_PURSUE + TACORDER_PARAM_OBLITERATE);\n'
+                     '		resetOrders(1);\n		trans %s;' % (k, target, nxt))
             # move on as soon as the objective succeeds: a destroyed building
             # no longer exists, so the attack order would find nothing and
             # fall back to fighting whatever enemy is near
@@ -896,13 +908,8 @@ def render_autoplay(name, objectives):
                           '			stage = %d;\n			trans %s;\n		endif;' % (k, o['index'], k + 1, nxt))
         elif o['kind'] == 'capture_units':
             # one capture order per unit, by part id, in turn
-            ids = [p['part_id'] for p in o['targets']]
-            order = '		coreCapture(%d, 0);\n		resetOrders(1);\n		trans %s;' % (
-                ids[0], 's%dc1' % k if len(ids) > 1 else nxt)
-            for j, pid in enumerate(ids[1:], 1):
-                after = 's%dc%d' % (k, j + 1) if j + 1 < len(ids) else nxt
-                states.append('state s%dc%d;\n	code\n		update;\n		coreCapture(%d, 0);\n'
-                              '		resetOrders(1);\n		trans %s;\nendstate;\n' % (k, j, pid, after))
+            order = ''.join('		coreCapture(%d, 0);\n' % p['part_id'] for p in o['targets'])
+            order += '		resetOrders(1);\n		trans %s;' % nxt
             checks.append('		if ((stage == %d) and (checkObjectiveStatus(%d) == 1)) then\n'
                           '			stage = %d;\n			trans %s;\n		endif;' % (k, o['index'], k + 1, nxt))
         else:
@@ -910,7 +917,7 @@ def render_autoplay(name, objectives):
             order = '		coreGuard(point%d, -1, AttackStateHandle);\n		resetOrders(1);' % k
             checks.append('		if ((stage == %d) and (checkObjectiveStatus(%d) == 1)) then\n'
                           '			stage = %d;\n			trans %s;\n		endif;' % (k, o['index'], k + 1, nxt))
-        states.append('state s%d;\n	code\n		stage = %d;\n		update;\n%s\nendstate;\n' % (k, k, order))
+        states.append('state %s;\n	code\n		stage = %d;\n		update;\n%s\nendstate;\n' % (name_of(k), k, order))
     last = len(steps) - 1
     decls = ''.join('		static WorldPosition		point%d;\n' % k for k in range(len(steps)))
     decls += ''.join('		static WorldPosition		approach%d;\n' % k
@@ -965,11 +972,6 @@ state done;
 		update;
 		coreGuard(point%(last)d, -1, AttackStateHandle);
 		resetOrders(1);
-endstate;
-
-state start;
-	code
-		trans s0;
 endstate;
 
 endfsm.
@@ -1046,7 +1048,12 @@ def build(spec_text, data, catalogue, units, autoplay=False):
         else:
             t = ids[p['target']]
             files[path] = render_wave(name, ids[p['release']]['index'], p['release'], t['x'], t['y'], w)
-    files['data/missions/warriors/%s_autoplay.abl' % mid] = render_autoplay('%s_autoplay' % mid, model['objectives'])
+    try:
+        files['data/missions/warriors/%s_autoplay.abl' % mid] = render_autoplay('%s_autoplay' % mid,
+                                                                                model['objectives'])
+    except SpecError:
+        if autoplay:     # only a test run needs it
+            raise
     return files, model
 
 
