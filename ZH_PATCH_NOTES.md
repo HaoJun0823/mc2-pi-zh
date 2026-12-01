@@ -141,3 +141,42 @@ UTF-8 中文会被拆成多个字节查 glyph 表 → 显示方块。必须接 S
 
 本地分支提交：`fd5dac6`（fork 说明）→ `0242294`（抽表工具/双表）→ `6cf23a3`（运行时覆盖层/TSV）。
 **均未推送 upstream**，供先本地测试、再通知上游作者取用。
+
+---
+
+## 7. 已实现：TTF 动态渲染（2026-12-01）
+
+字典层就绪后，渲染层分四步落地，全部在 `gameos_graphics.cpp` / `gos_font.h`：
+
+- **UTF-8 解码**：`drawText` 不再单字节取字，改用 `zhUtf8Next`；`findTextBreak`
+  与 `gos_GetTextExtent` 同步。否则一个汉字被拆成三字节，各查各的 glyph。
+- **运行时图集**：`zhBuildRuntimeAtlas` 用 SDL2_ttf 光栅化，`TTF_RenderUTF8_Blended`
+  之后用 `SDL_GetRGBA` 取 alpha 写灰度 mask（shader 采样 `mask.xxxx`）。
+  **不能直接 memcpy surface**：RGBA8888 在小端字节序是 A,B,G,R，拷过去就是实心块。
+- **图集是 bottom-up**：`gm.v` 必须按 `copy_y - put_y - box_top_off` 换算，
+  按 top-down 写会让字形上下撕裂。
+- **统一 CJK 字框**：汉字一律 `fontPx×fontPx` 的 em 框、advance = fontPx、
+  笔画在框内居中。用各自 ink bbox 会让「役」偏小、「戏」偏高，整行基线不齐。
+- **字号来源**：资源名 `AgencyFB17.d3f` / `ArialNarrow8.d3f` 末尾数字即像素高；
+  本地化 DLL 的字体名（新細明體、華康新儷粗黑）没有数字，默认 12px。
+- **宽度计算**：`zhUtf8Next` 内部自己推进 pos，调用方的 `step` 必须是 0。
+  原先写 1，每字多跳一字节，宽度算成 311（真实 434），居中起点偏右，
+  底部版权两行被推出屏幕。
+- **超采样**：按图集单元上限自动取倍率，`fontPx*ss` 光栅化 + `TTF_HINTING_NONE`
+  （hinting 会把笔画吸附回整像素，抵消增益），采样改双线性；`MC2_ZH_SS`
+  可强制覆盖。800×600 逻辑帧放大到 2560 宽时，文字不再发糊。
+
+## 8. 已实现：启动弹窗走宽字符（2026-12-01）
+
+引擎本地化字符串是 UTF-8，而 ANSI 版 `MessageBox` 交给系统代码页（简中 GBK），
+一屏中文全变生僻字。改法：
+
+- `mc2TextToWide`：先按 `CP_UTF8 | MB_ERR_INVALID_CHARS` 试，失败回退 **cp950**
+  （台版 DLL 里的 Big5 原始文本），都失败才退回 ANSI 路径。
+- 启动阶段 5 处弹窗（交换文件、硬盘空间、Voodoo3、检测提示、检测完成）
+  统一走 `mc2MessageBox`。
+- 60024 / 60026 文案重写：原译文让玩家去「【程式集】→ Microsoft Games →
+  设定硬体组态」，这在移植版里根本不存在。
+
+配套留了 `tools_zh/probe_msgbox.py`：用 EnumWindows 读弹窗的标题/正文/按钮，
+不用进游戏就能验证对话框文案，也不依赖截图。
