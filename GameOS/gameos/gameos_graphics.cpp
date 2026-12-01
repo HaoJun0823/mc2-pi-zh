@@ -2979,21 +2979,41 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
             }
         }
 
+        const int cell_x = (slot % ZH_COLS) * ZH_CELL;
+        const int cell_y = (slot / ZH_COLS) * ZH_CELL;
+
         int adv = 0;
         if(TTF_GlyphMetrics(font, (Uint16)cp, NULL, NULL, NULL, NULL, &adv) != 0 || adv <= 0)
             adv = ink_w > 0 ? ink_w : fontPx / 3;
 
-        const int cell_x = (slot % ZH_COLS) * ZH_CELL;
-        const int cell_y = (slot / ZH_COLS) * ZH_CELL;
-        // drawText computes v0 = gm.v + (ascent - maxy).  Place the ink so
-        // that it lands exactly at (cell_x, copy_y) in the atlas.
-        const int off = gi.font_ascent_ - ink_h;
-        const int copy_y = cell_y + (off > 0 ? off : 0);
+        // All CJK glyphs share one box: fixed advance and fixed ink size, with
+        // the rendered ink centred inside it.  Using each glyph's own ink bbox
+        // made narrow glyphs (役) render small and tall ones (戏) render high.
+        int box_w = ink_w, box_h = ink_h;
+        int put_x = 0, put_y = 0;
+        bool is_cjk = (cp > 127);
+        if(is_cjk) {
+            box_w = fontPx;      // full-width em box
+            box_h = fontPx;
+            adv = fontPx;        // uniform advance -> uniform centering
+            if(box_w > ZH_CELL - 2) box_w = ZH_CELL - 2;
+            if(box_h > ZH_CELL - 2) box_h = ZH_CELL - 2;
+            put_x = (box_w - ink_w) / 2;
+            put_y = (box_h - ink_h) / 2;
+            if(put_x < 0) put_x = 0;
+            if(put_y < 0) put_y = 0;
+        }
+
+        // drawText computes v0 = gm.v + (ascent - maxy), placing the top of the
+        // glyph box at y + (ascent - box_h).  We copy ink at (put_x, put_y)
+        // inside that box, so gm.v must point at box top minus that offset.
+        const int box_top_off = gi.font_ascent_ - box_h;
+        const int copy_y = cell_y + (box_top_off > 0 ? box_top_off : 0) + put_y;
 
         if(s && ink_w > 0 && ink_h > 0) {
             const unsigned char* base = (const unsigned char*)s->pixels;
             for(int y = 0; y < ink_h; ++y) {
-                unsigned char* dst = &pixels[((copy_y + y) * W + cell_x) * 4];
+                unsigned char* dst = &pixels[((copy_y + y) * W + cell_x + put_x) * 4];
                 for(int x = 0; x < ink_w; ++x) {
                     Uint32 px = *(const Uint32*)(base + (size_t)(ink_y0 + y) * s->pitch
                                                  + (size_t)(ink_x0 + x) * 4);
@@ -3011,11 +3031,13 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
         }
 
         gosGlyphMetrics& gm = gi.glyphs_[slot];
-        gm.minx = 0; gm.maxx = ink_w; gm.miny = 0; gm.maxy = ink_h;
+        gm.minx = 0; gm.maxx = box_w; gm.miny = 0; gm.maxy = box_h;
         gm.advance = adv;
         gm.valid = 1;
-        gm.u = (uint32_t)cell_x;
-        gm.v = (uint32_t)(copy_y - off);   // == cell_y once v0 offset is added
+        gm.u = (uint32_t)(cell_x + put_x);
+        // drawText maps gm.v -> gm.v + (ascent - box_h).  Ink is copied at
+        // (cell_x+put_x, copy_y), so gm.v must be copy_y - put_y - (ascent-box_h).
+        gm.v = (uint32_t)(copy_y - put_y - box_top_off);
         if(slot >= ascii_count)
             gi.cp_map_[cp] = (uint32_t)slot;
     }
