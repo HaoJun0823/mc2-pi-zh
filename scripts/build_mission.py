@@ -9,11 +9,16 @@ campaigns/testbed/tb_01.toml):
   [[unit]]    side ("player" | "enemy"), unit (a stock unit, e.g.
               "Hunchback"), at (a start of the map in the catalogue, or
               [x, y]), pilot (player) or skill ("green" | "regular" |
-              "veteran" | "elite"), group, brain ("guard" | "wave";
-              players: their own orders), release + target (wave: the
-              objective that releases it and the objective whose area it
-              marches on), rotation, variant (VariantNumber), paint
-              ("player" | "enemy" | [base, highlight1, highlight2])
+              "veteran" | "elite"), group, brain ("guard" | "wave" |
+              "convoy"; players: their own orders), release + target (wave:
+              the objective that releases it and the objective whose area
+              it marches on), route (convoy: [[x, y], ...], driven once,
+              ignoring contacts; release optional), withdraw + exit (any
+              enemy: when that objective succeeds, it walks to exit and
+              withdraws, counting as fled), rotation, variant
+              (VariantNumber), paint ("player" | "enemy" | [base,
+              highlight1, highlight2]); a group's units share one brain,
+              so the same route, exit and release
   [[objective]] id, title, description, kind ("reach" | "destroy_building"
               | "destroy_units" | "capture_units" | "drive_off" |
               "protect"), area + radius (reach), building + near
@@ -75,6 +80,8 @@ GROUP_KINDS = {'destroy_units': (3, 'DestroySpecificEnemyUnit'),
                'capture_units': (14, 'CaptureSpecificUnit'),
                'drive_off': (13, 'DeadOrFledSpecificEnemyUnit')}
 # part ids of movers (GameObjectManager::calcPartId, code/unitdesg.h)
+BRAINS = ('guard', 'wave', 'convoy')
+MAX_PATROL_POINTS = 60      # corebrain.abx
 MIN_MOVER_PART_ID, MAX_MOVERGROUPS, MAX_MOVERGROUP_COUNT_START = 512, 16, 12
 # ids become ABL module, fsm and file names
 IDENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
@@ -257,8 +264,8 @@ def resolve(spec, catalogue, units):
             brain, pilot = 'PBrain', u.get('pilot')
         else:
             brain = u.get('brain', 'guard')
-            if brain not in ('guard', 'wave'):
-                raise SpecError('%s: brain must be "guard" or "wave"' % where)
+            if brain not in BRAINS:
+                raise SpecError('%s: brain must be one of %s' % (where, ', '.join(BRAINS)))
             skill = u.get('skill', 'regular')
             if skill not in SKILLS:
                 raise SpecError('%s: skill must be one of %s' % (where, ', '.join(SKILLS)))
@@ -274,10 +281,23 @@ def resolve(spec, catalogue, units):
             colors = tuple(paint)
         else:
             raise SpecError('%s: paint must be "player", "enemy" or [base, highlight1, highlight2]' % where)
+        route = None
+        if brain == 'convoy':
+            route = u.get('route')
+            if not isinstance(route, list) or not 1 <= len(route) <= MAX_PATROL_POINTS:
+                raise SpecError('%s: a convoy needs route = [[x, y], ...], 1 to %d points'
+                                % (where, MAX_PATROL_POINTS))
+            route = [_point(r, '%s: route' % where) for r in route]
+        exit_at = None
+        if u.get('withdraw') is not None:
+            if u.get('exit') is None:
+                raise SpecError('%s: withdraw needs exit = [x, y], where it leaves the map' % where)
+            exit_at = _point(u['exit'], '%s: exit' % where)
         parts.append({'side': side, 'unit': info[0], 'object': info[1], 'control': info[2],
                       'x': x, 'y': y, 'pilot': pilot, 'brain': brain,
                       'group': _ident(u.get('group', side), '%s: group' % where),
                       'release': u.get('release'), 'target': u.get('target'),
+                      'route': route, 'withdraw': u.get('withdraw'), 'exit': exit_at,
                       'variant': variant, 'colors': colors,
                       'rotation': float(_number(u, 'rotation', 180 if side == 'player' else 0, where))})
     if not any(p['side'] == 'player' for p in parts):
@@ -351,11 +371,18 @@ def resolve(spec, catalogue, units):
         for key in ('after', 'until'):
             if ob[key] and ob[key] not in ids:
                 raise SpecError('objective %s: %s %s, which is not an objective' % (ob['id'], key, ob[key]))
+    shared = {}
     for p in parts:
-        if p['brain'] == 'wave':
-            for key in ('release', 'target'):
-                if p[key] not in ids:
-                    raise SpecError('%s %s: %s %s is not an objective' % (p['unit'], p['group'], key, p[key]))
+        keys = {'wave': ('release', 'target'), 'convoy': ('release',) if p['release'] else ()}.get(p['brain'], ())
+        for key in keys + (('withdraw',) if p['withdraw'] else ()):
+            if p[key] not in ids:
+                raise SpecError('%s %s: %s %s is not an objective' % (p['unit'], p['group'], key, p[key]))
+        # a group's brain is one script: its units share its route and exit
+        if p['side'] == 'enemy':
+            mine = (p['route'], p['exit'], p['release'])
+            if shared.setdefault(brain_name(p), mine) != mine:
+                raise SpecError('units of group %s share one brain: give them the same route, exit and release'
+                                % p['group'])
     return {'mission': m, 'map': entry, 'parts': parts, 'objectives': objectives,
             'purchase': spec.get('purchase') or {}}
 
@@ -506,7 +533,15 @@ def render_objective(o, released):
 
 #---------------------------------------------------------------- scripts
 def brain_name(p):
-    return 'guard' if p['brain'] == 'guard' else 'wave_%s_%s' % (p['release'], p['target'])
+    if p['brain'] == 'guard':
+        name = 'guard'
+    elif p['brain'] == 'convoy':
+        name = 'convoy_%s' % p['group']
+    else:
+        name = 'wave_%s_%s' % (p['release'], p['target'])
+    if p.get('withdraw'):
+        name += '_withdraw' if p['brain'] == 'convoy' else '_%s_withdraw' % p['group']
+    return name
 
 
 PILOT_EVENTS = """		processingPilotEvents = TRUE;
@@ -571,19 +606,65 @@ UPDATE_VARS = """	var
 		endif;
 """
 
+def _withdraw(w):
+    """The withdraw pieces of a brain: (vars, init, update check, states).
+    w = (objective index, objective id, (x, y)) or None. On the objective's
+    success the unit walks to the exit ignoring contacts, then withdraws:
+    the engine removes it once it is out of the player's view, and it
+    counts as fled (DeadOrFledSpecificEnemyUnit)."""
+    if not w:
+        return '', '', '', ''
+    index, _, (x, y) = w
+    return ('''		static boolean			withdrawn;
+		static PatrolState		exitState;
+		static PatrolPath			exitPath;
+''', '''		withdrawn = false;
+%s		exitPath[0, 0] = %.1f;
+		exitPath[0, 1] = %.1f;
+''' % (_patrol('exitState', 1), x, y), '''		if ((not withdrawn) and (checkObjectiveStatus(%d) == 1)) then
+			withdrawn = true;
+			trans withdraw;
+		endif;
+''' % index, '''state withdraw;
+	code
+		corePatrol(exitState, exitPath, -1);
+		orderWithdraw;
+		trans gone;
+endstate;
+
+state gone;
+	code
+		withdrawn = true;
+endstate;
+
+''')
+
+
+def _wnote(w):
+    return '' if not w else '\n// When objective %d (%s) succeeds it leaves by (%.0f, %.0f) and withdraws.' % (
+        w[0], w[1], w[2][0], w[2][1])
+
+
+def _patrol(state, points):
+    """Init lines for a one-pass PatrolState from the first point (corebrain.abx)."""
+    return ''.join('		%s[%d] = %s;\n' % (state, k, v) for k, v in enumerate(
+        ('PATROL_TYPE_LINEAR', points, 1, 'PATROL_DIRECTION_FORWARD', 0, -1, CRITERIA)))
+
+
 CRITERIA = 'CONTACT_CRITERIA_ENEMY + CONTACT_CRITERIA_VISUAL_OR_SENSOR + CONTACT_CRITERIA_NOT_DISABLED'
 
 
-def render_guard(name, radius=400):
+def render_guard(name, radius=400, withdraw=None):
+    wv, wi, wu, ws = _withdraw(withdraw)
     return """// %(name)s: generated by scripts/build_mission.py. Holds its start
-// position and engages any enemy mover within %(radius)d m.
+// position and engages any enemy mover within %(radius)d m.%(wnote)s
 fsm %(name)s;
 	var
 		static WorldPosition		startPosition;
 		static integer			AttackStateHandle;
 		static integer			numFunctionalWeapons;
 		static integer[20]		weaponList;
-
+%(wv)s
 function init;
 	code
 		getObjectPosition(-1, startPosition);
@@ -591,14 +672,14 @@ function init;
 		setTargetPriority(1, TARGET_PRIORITY_MOVER, 0, %(radius)d, %(crit)s);
 		setTargetPriority(2, TARGET_PRIORITY_NONE, 0, 0, 0);
 		AttackStateHandle = getStateHandle("attack");
-endfunction;
+%(wi)sendfunction;
 
 function update : integer;
-%(vars)s%(events)s		return(0);
+%(vars)s%(wu)s%(events)s		return(0);
 endfunction;
 
 %(common)s
-state start;
+%(ws)sstate start;
 	code
 		update;
 		coreGuard(startPosition, -1, AttackStateHandle);
@@ -607,13 +688,15 @@ endstate;
 
 endfsm.
 """ % {'name': name, 'radius': radius, 'engage': int(radius * 1.5), 'crit': CRITERIA,
-       'vars': UPDATE_VARS, 'events': PILOT_EVENTS, 'common': COMMON}
+       'vars': UPDATE_VARS, 'events': PILOT_EVENTS, 'common': COMMON,
+       'wv': wv, 'wi': wi, 'wu': wu, 'ws': ws, 'wnote': _wnote(withdraw)}
 
 
-def render_wave(name, release_index, release_id, tx, ty):
+def render_wave(name, release_index, release_id, tx, ty, withdraw=None):
+    wv, wi, wu, ws = _withdraw(withdraw)
     return """// %(name)s: generated by scripts/build_mission.py. Holds its start
 // position (fighting back if attacked) until objective %(index)d (%(rid)s)
-// succeeds, then marches on (%(tx).0f, %(ty).0f), engaging movers within 800 m.
+// succeeds, then marches on (%(tx).0f, %(ty).0f), engaging movers within 800 m.%(wnote)s
 fsm %(name)s;
 	var
 		static WorldPosition		startPosition;
@@ -623,7 +706,7 @@ fsm %(name)s;
 		static integer			AttackStateHandle;
 		static integer			numFunctionalWeapons;
 		static integer[20]		weaponList;
-
+%(wv)s
 function init;
 	code
 		getObjectPosition(-1, startPosition);
@@ -641,10 +724,10 @@ function init;
 		attackPatrolState[6] = %(crit)s;
 		attackPatrolPath[0, 0] = %(tx).1f;
 		attackPatrolPath[0, 1] = %(ty).1f;
-endfunction;
+%(wi)sendfunction;
 
 function update : integer;
-%(vars)s		if ((not released) and (checkObjectiveStatus(%(index)d) == 1)) then
+%(vars)s%(wu)s		if ((not released) and (checkObjectiveStatus(%(index)d) == 1)) then
 			released = true;
 			setTargetPriority(1, TARGET_PRIORITY_MOVER, 0, 800, %(crit)s);
 			trans moveIn;
@@ -653,7 +736,7 @@ function update : integer;
 endfunction;
 
 %(common)s
-state moveIn;
+%(ws)sstate moveIn;
 	code
 		update;
 		corePatrol(attackPatrolState, attackPatrolPath, AttackStateHandle);
@@ -682,7 +765,68 @@ endstate;
 
 endfsm.
 """ % {'name': name, 'index': release_index, 'rid': release_id, 'tx': tx, 'ty': ty, 'crit': CRITERIA,
-       'vars': UPDATE_VARS, 'events': PILOT_EVENTS, 'common': COMMON}
+       'vars': UPDATE_VARS, 'events': PILOT_EVENTS, 'common': COMMON,
+       'wv': wv, 'wi': wi, 'wu': wu, 'ws': ws, 'wnote': _wnote(withdraw)}
+
+
+def render_convoy(name, route, release=None, withdraw=None):
+    """Drives its route once, from the first point, ignoring contacts, then
+    stops at the end. Unarmed units (trucks) are fine: no weapons check.
+    release = (objective index, id) or None (drives at once)."""
+    wv, wi, wu, ws = _withdraw(withdraw)
+    points = ''.join('		convoyPath[%d, 0] = %.1f;\n		convoyPath[%d, 1] = %.1f;\n' % (k, x, k, y)
+                     for k, (x, y) in enumerate(route))
+    if release:
+        when = 'objective %d (%s) succeeds' % release
+        start = '		released = false;\n'
+        check = '''		if ((not released) and (checkObjectiveStatus(%d) == 1)) then
+			released = true;
+		endif;
+''' % release[0]
+    else:
+        when, start, check = 'the mission starts', '		released = true;\n', ''
+    return """// %(name)s: generated by scripts/build_mission.py. Waits until %(when)s,
+// then drives its route of %(n)d points once, ignoring contacts, and stops
+// at the end.%(wnote)s
+fsm %(name)s;
+	var
+		static boolean			released;
+		static PatrolState		convoyState;
+		static PatrolPath			convoyPath;
+%(wv)s
+function init;
+	code
+%(start)s%(patrol)s%(points)s%(wi)sendfunction;
+
+function update : integer;
+	code
+%(wu)s%(check)s		return(0);
+endfunction;
+
+%(ws)sstate drive;
+	code
+		update;
+		corePatrol(convoyState, convoyPath, -1);
+		trans arrived;
+endstate;
+
+state arrived;
+	code
+		update;
+endstate;
+
+state start;
+	code
+		update;
+		if (released) then
+			trans drive;
+		endif;
+endstate;
+
+endfsm.
+""" % {'name': name, 'when': when, 'n': len(route), 'start': start, 'check': check,
+       'patrol': _patrol('convoyState', len(route)), 'points': points,
+       'wv': wv, 'wi': wi, 'wu': wu, 'ws': ws, 'wnote': _wnote(withdraw)}
 
 
 def render_autoplay(name, objectives):
@@ -893,11 +1037,15 @@ def build(spec_text, data, catalogue, units, autoplay=False):
         path = 'data/missions/warriors/%s.abl' % name
         if path in files:
             continue
+        w = (ids[p['withdraw']]['index'], p['withdraw'], p['exit']) if p['withdraw'] else None
         if p['brain'] == 'guard':
-            files[path] = render_guard(name)
+            files[path] = render_guard(name, withdraw=w)
+        elif p['brain'] == 'convoy':
+            r = (ids[p['release']]['index'], p['release']) if p['release'] else None
+            files[path] = render_convoy(name, p['route'], r, w)
         else:
             t = ids[p['target']]
-            files[path] = render_wave(name, ids[p['release']]['index'], p['release'], t['x'], t['y'])
+            files[path] = render_wave(name, ids[p['release']]['index'], p['release'], t['x'], t['y'], w)
     files['data/missions/warriors/%s_autoplay.abl' % mid] = render_autoplay('%s_autoplay' % mid, model['objectives'])
     return files, model
 

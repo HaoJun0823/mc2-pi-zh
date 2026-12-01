@@ -304,6 +304,7 @@ class Errors(unittest.TestCase):
         self.assertIn('approach1[0] = -2800.0', files['data/missions/warriors/t1_autoplay.abl'])
 
 
+CONVOY = 'brain = "convoy"\nroute = [[400, 400], [600, 700]]\n'
 PROTECT = '[[objective]]\nid = "keep"\nkind = "protect"\nbuilding = "Hangar"\nnear = [450, 650]\n'
 
 
@@ -368,6 +369,60 @@ class Kinds(unittest.TestCase):
         # 512 + commander * 16 * 12 + group * 12 + mate (calcPartId)
         _, model = self.fit(SPEC)
         self.assertEqual(bm.part_ids(model['parts']), [512, 512 + 192, 512 + 192 + 12])
+
+    def guards(self, keys):
+        return self.fit(SPEC.replace('group = "guards"\nbrain = "guard"\n', 'group = "guards"\n' + keys))
+
+    def test_convoy_drives_its_route_and_ignores_contacts(self):
+        fit, _ = self.guards(CONVOY)
+        self.assertEqual(fit.get('Warrior2', 'Brain'), 't1_convoy_guards')
+        abl = self.files['data/missions/warriors/t1_convoy_guards.abl']
+        self.assertIn('convoyPath[1, 0] = 600.0', abl)
+        self.assertIn('convoyState[1] = 2', abl)
+        self.assertIn('convoyState[4] = 0', abl)          # from the first point, not the nearest
+        self.assertIn('corePatrol(convoyState, convoyPath, -1)', abl)
+        self.assertNotIn('trans noWeapons', abl)          # trucks carry no weapons
+        self.assertIn('released = true;', abl.split('function update')[0])
+
+    def test_convoy_released_by_an_objective(self):
+        self.guards(CONVOY + 'release = "field"\n')
+        abl = self.files['data/missions/warriors/t1_convoy_guards.abl']
+        self.assertIn('checkObjectiveStatus(0) == 1', abl)
+        self.assertNotIn('released = true;', abl.split('function update')[0])
+
+    def test_convoy_needs_a_route(self):
+        with self.assertRaises(bm.SpecError) as cm:
+            self.guards('brain = "convoy"\n')
+        self.assertIn('route', str(cm.exception))
+
+    def test_a_group_shares_one_route(self):
+        spec = SPEC.replace('group = "guards"\nbrain = "guard"\n', 'group = "guards"\n' + CONVOY)
+        spec = spec.replace('[[objective]]', '[[unit]]\nside = "enemy"\nunit = "Harasser"\nat = 3\n'
+                            'group = "guards"\nbrain = "convoy"\nroute = [[1, 1]]\n\n[[objective]]', 1)
+        with self.assertRaises(bm.SpecError) as cm:
+            self.t.build(spec)
+        self.assertIn('group guards', str(cm.exception))
+
+    def test_withdraw_on_an_objective(self):
+        fit, _ = self.guards('brain = "guard"\nwithdraw = "hangar"\nexit = [0, 10]\n')
+        self.assertEqual(fit.get('Warrior2', 'Brain'), 't1_guard_guards_withdraw')
+        abl = self.files['data/missions/warriors/t1_guard_guards_withdraw.abl']
+        self.assertIn('checkObjectiveStatus(1) == 1', abl)
+        self.assertIn('exitPath[0, 1] = 10.0', abl)
+        self.assertIn('corePatrol(exitState, exitPath, -1)', abl)
+        self.assertIn('orderWithdraw;', abl)
+
+    def test_a_convoy_can_withdraw_too(self):
+        self.guards(CONVOY + 'withdraw = "field"\nexit = [0, 0]\n')
+        self.assertIn('orderWithdraw;', self.files['data/missions/warriors/t1_convoy_guards_withdraw.abl'])
+
+    def test_withdraw_needs_an_exit_and_an_objective(self):
+        with self.assertRaises(bm.SpecError) as cm:
+            self.guards('brain = "guard"\nwithdraw = "hangar"\n')
+        self.assertIn('exit', str(cm.exception))
+        with self.assertRaises(bm.SpecError) as cm:
+            self.guards('brain = "guard"\nwithdraw = "nothing"\nexit = [0, 0]\n')
+        self.assertIn('not an objective', str(cm.exception))
 
     def test_autoplay_captures_by_part_id(self):
         self.fit(SPEC.replace('kind = "destroy_units"\nunits = "wave"', 'kind = "capture_units"\nunits = "wave"'),
