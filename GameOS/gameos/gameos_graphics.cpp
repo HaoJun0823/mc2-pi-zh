@@ -2371,7 +2371,16 @@ int calcTextHeight(const char* text, const int count, const gosFont* font, int r
     while(pos < count) {
 
         int num_chars = findTextBreak(text + pos, count - pos, font, region_width, NULL);
-        pos += num_chars;
+        // ZH_PATCH: findTextBreak can return 0 for an over-wide leading word
+        // / empty break; without progress this loop never ends.  Advance one
+        // UTF-8 codepoint so wrapping always terminates.
+        if(num_chars <= 0) {
+            int step = 0;
+            zhUtf8Next(text + pos, count - pos, step);
+            pos += step > 0 ? step : 1;
+        } else {
+            pos += num_chars;
+        }
         num_lines++;
     }
     return num_lines;
@@ -2514,6 +2523,12 @@ void gosRenderer::drawText(const char* text) {
 
         x = start_x;    
         int num_chars = findTextBreak(text + pos, count - pos, font, region_width, &str_width);
+        // ZH_PATCH: guarantee forward progress (see calcTextHeight).
+        if(num_chars <= 0) {
+            int step = 0;
+            zhUtf8Next(text + pos, count - pos, step);
+            num_chars = step > 0 ? step : 1;
+        }
 
 
         // WrapType		- 0=Left aligned, 1=Right aligned, 2=Centered, 3=Centered in region (X and Y)
@@ -3908,6 +3923,29 @@ void __stdcall gos_TextSetRegion( int Left, int Top, int Right, int Bottom )
 {
     gosASSERT(g_gos_renderer);
     g_gos_renderer->setTextRegion(Left, Top, Right, Bottom);
+}
+
+// ZH_PATCH: UTF-8-aware wrapped line count for GUI layout.  The stock
+// aFont::height() re-wrapped text with isleadbyte/_mbsinc, which loops forever
+// on UTF-8 Chinese and disagrees with drawText's wrapping.  Reuse the same
+// findTextBreak/calcTextHeight the renderer draws with, so both agree.
+unsigned long __stdcall gos_TextWrappedLineCount( const char *text, int regionWidth )
+{
+    if(!text || !*text)
+        return 1;
+    if(regionWidth < 1)
+        return 1;
+    if(!g_gos_renderer)
+        return 1;
+
+    const gosTextAttribs& ta = g_gos_renderer->getTextAttributes();
+    const gosFont* font = ta.FontHandle;
+    if(!font)
+        return 1;
+
+    int count = (int)strlen(text);
+    int lines = calcTextHeight(text, count, font, regionWidth);
+    return lines > 0 ? (unsigned long)lines : 1UL;
 }
 
 void __stdcall gos_TextStringLength( DWORD* Width, DWORD* Height, const char *fmt, ... )

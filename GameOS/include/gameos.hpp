@@ -1040,6 +1040,14 @@ void __stdcall gos_TextDrawBackground( int Left, int Top, int Right, int Bottom,
 void __stdcall gos_TextStringLength( DWORD* Width, DWORD* Height, const char *Message, ... );
 
 //
+// ZH_PATCH: number of wrapped lines for a string at the given region width.
+// Uses the renderer's UTF-8-aware findTextBreak/calcTextHeight, so GUI layout
+// (aFont::height) and drawing (drawText) count lines the same way.  Callers
+// must have set the text attributes (font/size) first.
+//
+unsigned long __stdcall gos_TextWrappedLineCount( const char *Message, int regionWidth );
+
+//
 // Draws string using current attributes and position
 //
 //  Special Codes -

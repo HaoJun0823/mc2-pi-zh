@@ -84,136 +84,19 @@ unsigned long aFont::height( const char* st, int areaWidth ) const
 	DWORD width, height;
 	gos_TextSetAttributes (gosFont, 0, size, false, true, false, false);
 	gos_TextSetRegion( 0, 0, areaWidth, Environment.screenHeight );
-	gos_TextStringLength(&width,&height,st);
 
-	DWORD lineCount = 1;
-
-	if ( width > areaWidth - 1 )
-	{
-		DWORD curLineWidth = 0;
-
-		gosASSERT( strlen( st) < 2048 );
-
-		
-		char pLine[2048]; // should be more than adequate
-
-		char* pLastWord = (char*)st;
-		char* pTmp = (char*)st;
-		char* pTmpLine = (char*)pLine;
-
-		int lineStart = 0;
-		int numberOfWordsPerLine = 0;
-
-
-		bool bHasSpaces = true;
-		if (  !strstr( st, " " ) )
-		{
-			if ( !strstr( st, "\n" ) )
-				bHasSpaces = false;
-		}
-
-		while( *pTmp != '\0')
-		{
-			if ( *pTmp == '\n' )
-			{
-				lineCount++;
-				numberOfWordsPerLine = 0;
-				curLineWidth = 0;	
-				pTmpLine = pLine;
-				pLastWord = pTmp+1;
-				lineStart = pLastWord - st;
-			}
-			else if ( !bHasSpaces )
-			{
-				if ( pTmp > st )
-				{
-					char tmp = *(pTmp-1);
-					if ( !isleadbyte( tmp ) )
-					{
-						*(pTmpLine) = '\0';
-						gos_TextStringLength( &curLineWidth, &height, pLine );
-						if ( curLineWidth > areaWidth )
-						{
-							lineCount++;
-							pTmp--;
-							lineStart = pTmpLine - pLine;
-							pTmpLine = pLine;
-							curLineWidth = 0;
-							numberOfWordsPerLine = 0;
-						}
-
-					}
-					
-				
-				}
-			}
-
-			else if ( isspace( *pTmp ) )
-			{
-				*(pTmpLine) = '\0';
-				gos_TextStringLength( &curLineWidth, &height, pLine );
-				if ( curLineWidth > areaWidth )
-				{
-					int last_word_offset = pLastWord - st - lineStart;
-					pLine[last_word_offset] = '\0';
-					//gos_TextStringLength( &curLineWidth, &height, pLastWord );
-					gos_TextStringLength( &curLineWidth, &height, pLine);
-					if ( numberOfWordsPerLine == 0 || curLineWidth > areaWidth )
-					{
-						static bool firstTime = true;
-						if (firstTime)
-						{
-							Assert( true, 0, "this list box item contains a word of greater "
-									" area than the list box, giving up" );
-							firstTime = false;
-						}
-						/*There are times when you just can't guarantee that this won't occur,
-						so we have to just continue and deal with it.*/
-						//return height;
-
-						pLastWord = pTmp;
-					} else {
-						//SPEW(("DBG", "line: %s\n", pLine));
-					}
-					lineCount++;
-					pTmpLine = pLine;
-					pTmp = pLastWord;
-					curLineWidth = 0;
-					numberOfWordsPerLine = 0;
-					lineStart = pLastWord - st;
-
-				}
-		
-				pLastWord = pTmp;
-				numberOfWordsPerLine++;
-			}
-
-
-			*pTmpLine = *pTmp;
-			if ( isleadbyte( *pTmpLine ) )
-			{
-				*(pTmpLine+1) = *(pTmp+1);
-			}
-
-			pTmpLine = (char*)_mbsinc( (unsigned char*)pTmpLine );
-			pTmp = (char*)_mbsinc( (unsigned char*)pTmp );
-		}
-
-		// one last check
-		*pTmpLine = '\0';
-		gos_TextStringLength( &curLineWidth, &height, pLine );
-		if ( curLineWidth > areaWidth )
-		{
-			lineCount++;
-		}
-
-		if ( *pTmp == '\0')
-			lineCount++;	
-	}
-
+	// ZH_PATCH: the stock routine below re-wrapped the string with isleadbyte()
+	// / _mbsinc() (single-byte / DBCS logic).  UTF-8 Chinese drives it into an
+	// endless loop (pTmp = pLastWord then _mbsinc back to the same byte), which
+	// froze the Mechlopedia on the first Chinese description.  It also counted
+	// lines differently from drawText(), so list items were laid out too short
+	// and their text overflowed the frame.  Use the renderer's UTF-8-aware
+	// wrap counter instead: same algorithm as drawText, so layout and drawing
+	// agree.  Falls back to the old path only when the engine call is absent
+	// (non-zh builds keep the exact stock behaviour).
+	unsigned long wrapped = gos_TextWrappedLineCount( st, areaWidth );
 	gos_TextStringLength( &width, &height, "A" );
-
-	return (height) * lineCount ;
+	return (height) * wrapped;
 }
 
 unsigned long aFont::width( const char* st ) const

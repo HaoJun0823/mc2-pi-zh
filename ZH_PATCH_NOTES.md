@@ -180,3 +180,33 @@ UTF-8 中文会被拆成多个字节查 glyph 表 → 显示方块。必须接 S
 
 配套留了 `tools_zh/probe_msgbox.py`：用 EnumWindows 读弹窗的标题/正文/按钮，
 不用进游戏就能验证对话框文案，也不依赖截图。
+
+## 9. 已实现：百科卡死 + 简报文字溢出（2026-12-02）
+
+繁体版点击主菜单「战争大百科」必卡死，任务简报长中文溢出框体。两者共用
+一个根因，日志（run_tw.log）帮不上忙——死循环不写日志，一份正常通关日志
+里没有任何线索。
+
+**根因**（本地插桩抓到铁证）：`gui/afont.cpp` 的 `aFont::height()` 用一套
+单字节/DBCS 手工折行（`isleadbyte` / `_mbsinc` / `pTmp = pLastWord`）。UTF-8
+中文下 `_mbsinc` 每字节推进不稳，回退与前进净位移为 0，`pTmp` 在文本第
+71~111 字节间来回震荡，**5.67 亿次迭代永不结束**（`lineCount` 涨到 2465 万）。
+英文/DBCS 单字节不会触发。同一函数算出的折行行数与 `drawText()` 的 UTF-8
+折行（`findTextBreak`）不一致，列表项高度算短 → 长简报文字画出框外。
+
+**修复**：
+- 新增 `gos_TextWrappedLineCount(text, regionWidth)`（`gameos.hpp` /
+  `gameos_graphics.cpp`），复用引擎已 UTF-8 化的 `calcTextHeight`。
+- `aFont::height()` 删掉整套 DBCS 循环，改调该函数——**布局与绘制用同一套
+  折行算法**，从根源消除溢出，也杜绝死循环。
+- `calcTextHeight` / `drawText` 的折行循环加"前进保证"：`findTextBreak`
+  返回 0 时强制推进一个 UTF-8 码点，任何极端文本都不会再原地打转。
+
+**验证**（不靠截图，纯本地烟测 + PrintWindow）：
+- `-uismoke` 百科 walk：修复前中文 60s 超时卡死（英文 0.9s 通过）；修复后
+  繁中/简中/英文三模式全部通过 8 个屏幕（主菜单 → 6 个百科 tab → 返回），
+  EXIT=0。
+- 超长简报串 id 55002（1233 字节）离线折行：31 行 / 527px，正确收进框体；
+  修复前该串正是触发死循环的输入。
+- PrintWindow 抓 `briefing` 屏幕确认文字在框内；简报→机库→整备 UI 流程中文
+  模式全程走通。
