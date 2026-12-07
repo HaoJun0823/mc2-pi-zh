@@ -240,3 +240,24 @@ ffmpeg -i *.BIK -r 24 -c:v mpeg1video -q:v 2 \
 
 **资产仍不入库**：沿用第 2 节约定，`.gitignore` 忽略 `data` / `*.fst` / `*.zip`，
 本仓库只放代码与文本表，发行包在仓库外分发。
+
+## 11. 修复：任务简报前导空格导致部分关卡进不去（2026-12-07）
+
+下游反馈简中/繁中部分关卡进不了文字简报，定位到字表格式：台版 DLL 的
+RT_STRING 在长字符串前塞了对齐填充空格（32~105 个），经 `extract_zh_strings.py`
+→ JSON → `export_tsv.py` 一路原样带进 `zh_*.txt`。运行期 `zhTable()` 按
+`id<TAB>text` 解析，`text = tab + 1`，这些前导空格就落进字符串里。
+55000 段（任务简报）47 条全中招，例如 55007 有 99 个前导空格——下游 A/B
+验证：去掉后就能正常进入简报。
+
+**修复**（从源头改，避免重生成复发）：
+- `tools_zh/export_tsv.py`：导出前 `v.lstrip(' \t')`，每条严格是 `id<TAB>text`；
+  同时用 `newline='\n'` 写文件，防止 Windows 文本模式把 LF 变 CRLF
+  （`zhTable()` 按 `\n` 切行，残留 `\r` 会带进文本）。
+- 从 JSON 源重新导出 `zh_cn.txt` / `zh_tw.txt`，3763 条全部无前导空格、
+  LF 换行；繁简内容保持各自独立。
+- 交付包 V1 只换字表，exe 未重编（字表是运行时外部文件）；重新打包后
+  727 文件、CRC 通过、无 options.cfg。
+
+**验证**：简中 `-uismoke mainmenu,singlemission,briefing,mechbay,pilotready`
+全流程 EXIT=0，简报屏幕正常显示；`zhTable()` 加载 3763 条。
