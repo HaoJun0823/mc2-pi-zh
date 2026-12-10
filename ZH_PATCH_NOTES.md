@@ -261,3 +261,28 @@ RT_STRING 在长字符串前塞了对齐填充空格（32~105 个），经 `extr
 
 **验证**：简中 `-uismoke mainmenu,singlemission,briefing,mechbay,pilotready`
 全流程 EXIT=0，简报屏幕正常显示；`zhTable()` 加载 3763 条。
+
+## 12. 驾驶员语音改回台版中文（2026-12-10）
+
+玩家反馈驾驶员无线电语音是英文。查 `data/sound/`：276 个散装 `.wav`
+早前已换台版，但 34 个 `.pak` 全留了移植版（英文），驾驶员语音实际在
+`pilot*.pak` / `sound.pak` / `betty.pak` / `support.pak` 里——所以仍是英文。
+
+**为什么之前不敢换 pak**：台版 pak 是未压缩 WAV（`STORAGE_TYPE_RAW`），
+移植版是 zlib 压缩，两者条目数不同（台版 pilota 180 条、移植版 176 条），
+看起来"结构错位"。但逐条核对后确认可以安全整体替换：
+
+- 两边 `radio.csv`（在 `misc.fst` 里，zlib 压缩）**逐字节完全一致**——
+  `messageMapping` 定义的语音索引语义相同，最大映射到 40（+style/callsign 约 42）。
+- 该索引范围内两版 pak 都有语音条目，台版条目时长更长（中文配音特征）。
+- 引擎 `packet.cpp` 原生支持 `STORAGE_TYPE_RAW`，台版 pak 头 `FEEDFACE` +
+  偏移表格式一致，`afterOpen`/`seekPacket` 无需改动。
+- 34 个 pak 名单两版完全相同；`noise.pak` 本来就一样。
+
+**操作**：把台版 `data/sound/*.pak`（除 noise，两版相同）覆盖到交付包，
+不动任务 / `fst` / UI。散装 wav 已是台版，保持不变。
+
+**验证**（本地跑，不靠截图）：繁中 `-uismoke
+mainmenu,singlemission,briefing,mechbay,pilotready,mission` 五个屏幕全过，
+日志无任何 packet/checksum/out-of-range 错误；最后 FAIL 是烟测脚本没配机甲
+导致出击按钮禁用，与 pak 无关。包重新打包 727 文件、CRC 通过、无 options.cfg。
