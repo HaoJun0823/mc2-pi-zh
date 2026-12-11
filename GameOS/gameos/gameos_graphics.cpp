@@ -2891,33 +2891,48 @@ static void zhTextToCodepoints(const char* text, int len, std::set<uint32_t>& ou
     }
 }
 
+static void zhScanTableFile(const char* path, std::set<uint32_t>& out)
+{
+    FILE* f = fopen(path, "rb");
+    if(!f)
+        return;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if(len > 0 && len <= 16 * 1024 * 1024) {
+        std::vector<char> buf((size_t)len);
+        if(fread(&buf[0], 1, (size_t)len, f) == (size_t)len)
+            zhTextToCodepoints(&buf[0], (int)len, out);
+    }
+    fclose(f);
+}
+
 static void zhCollectDictionaryCodepoints(std::set<uint32_t>& out)
 {
     for(int c = 32; c < 127; ++c)
         out.insert((uint32_t)c);
 
-    const char* path = getenv("MC2_ZH_FILE");
-    if(!path || !*path) {
+    // ZH_PATCH: the two dictionaries are not subsets of each other.  zh_tw.txt
+    // has ~670 Hanzi that zh_cn.txt lacks (e.g. 內/彈/藥/員/運/輸/機/擊/際/
+    // 興/與/滅/強/體) and the CN table has ~636 that TW lacks.  Some game data
+    // strings (mechlopedia weapon/unit names) stay Traditional even when the
+    // player runs the Simplified build, so a CN-only atlas leaves those
+    // codepoints unmapped.  glyphIndex returns -1 for unmapped codepoints and
+    // the glyph is simply not drawn -- "large-scale missing characters".
+    // Build the atlas from the UNION of both tables so either launcher renders
+    // every string the game can produce.  MC2_ZH_FILE still selects which
+    // table supplies the *text*; it only no longer limits the glyph coverage.
+    const char* active = getenv("MC2_ZH_FILE");
+    if(active && *active)
+        zhScanTableFile(active, out);
+    else {
         const char* lang = getenv("MC2_ZH");
-        path = (lang && (strcmp(lang, "tw") == 0 || strcmp(lang, "zh-tw") == 0))
-               ? "zh_tw.txt" : "zh_cn.txt";
+        bool tw = lang && (strcmp(lang, "tw") == 0 || strcmp(lang, "zh-tw") == 0);
+        zhScanTableFile(tw ? "zh_tw.txt" : "zh_cn.txt", out);
     }
-    FILE* f = fopen(path, "rb");
-    if(!f) {
-        SPEW(("ZH", "dictionary not found: %s\n", path));
-        return;
-    }
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if(len <= 0 || len > 16 * 1024 * 1024) {
-        fclose(f);
-        return;
-    }
-    std::vector<char> buf((size_t)len);
-    if(fread(&buf[0], 1, (size_t)len, f) == (size_t)len)
-        zhTextToCodepoints(&buf[0], (int)len, out);
-    fclose(f);
+    // Always add the other table's codepoints for full glyph coverage.
+    zhScanTableFile("zh_cn.txt", out);
+    zhScanTableFile("zh_tw.txt", out);
 }
 
 static void zhEncodeUtf8(uint32_t cp, char* out, int& len)
