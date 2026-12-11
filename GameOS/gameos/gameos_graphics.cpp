@@ -3277,6 +3277,20 @@ int gosFont::glyphIndex(int c) const
     if(it != gi_.cp_map_.end())
         return (int)it->second;
 
+    // ZH_PATCH: a CJK atlas packs slots as [ASCII 32..126][sorted dictionary
+    // codepoints].  Only the CJK half is in cp_map_; ASCII always occupies
+    // slots 0..94 (c - 32).  The old unconditional c-start_glyph_ fallback is
+    // wrong for such an atlas: any codepoint absent from the dictionary
+    // (cp1252 garbage like U+009E / U+00B5 coming from a string outside the
+    // zh table) lands on an unrelated CJK slot and renders stray glyphs such
+    // as "大付也七" in the encyclopedia.  For a mapped atlas, only trust ASCII
+    // as a computed offset; everything else must be an exact cp_map_ hit.
+    if(!gi_.cp_map_.empty()) {
+        if(c >= 32 && c < 127)
+            return c - 32;
+        return -1;
+    }
+
     int pos = c - (int)gi_.start_glyph_;
     if(pos < 0 || pos >= (int)gi_.num_glyphs_)
         return -1;
