@@ -1150,29 +1150,66 @@ static uint32_t zhUtf8Next(const char* text, int count, int& pos)
         pos += 1;
         return c;
     }
-    if((c & 0xE0) == 0xC0 && pos + 1 < count) {
-        uint32_t cp = ((uint32_t)(c & 0x1F) << 6) |
-                      ((uint32_t)(unsigned char)text[pos + 1] & 0x3F);
-        pos += 2;
-        return cp;
+    // ZH_PATCH: every continuation byte must really be 0x80..0xBF.  The old
+    // code masked with &0x3F without checking, so a damaged byte such as '?'
+    // (0x3F) as the tail of "砲" (E7 A0 B2 -> E7 A0 3F) decoded to a bogus
+    // codepoint (U+783F 砿) that is absent from the atlas -> blank glyph.
+    // Validate the full sequence; on any malformed input consume ONE byte and
+    // return U+FFFD so a bad tail can never poison the following characters.
+    if(c >= 0xC2 && c <= 0xDF) {
+        if(pos + 1 < count) {
+            unsigned char c1 = (unsigned char)text[pos + 1];
+            if(c1 >= 0x80 && c1 <= 0xBF) {
+                uint32_t cp = ((uint32_t)(c & 0x1F) << 6) | ((uint32_t)(c1 & 0x3F));
+                pos += 2;
+                return cp;
+            }
+        }
+        pos += 1;
+        return 0xFFFD;
     }
-    if((c & 0xF0) == 0xE0 && pos + 2 < count) {
-        uint32_t cp = ((uint32_t)(c & 0x0F) << 12) |
-                      ((uint32_t)(unsigned char)text[pos + 1] & 0x3F) << 6 |
-                      ((uint32_t)(unsigned char)text[pos + 2] & 0x3F);
-        pos += 3;
-        return cp;
+    if(c >= 0xE0 && c <= 0xEF) {
+        if(pos + 2 < count) {
+            unsigned char c1 = (unsigned char)text[pos + 1];
+            unsigned char c2 = (unsigned char)text[pos + 2];
+            // reject overlong encodings and surrogates
+            bool valid = (c1 >= 0x80 && c1 <= 0xBF) && (c2 >= 0x80 && c2 <= 0xBF);
+            if(c == 0xE0) valid = valid && (c1 >= 0xA0);
+            if(c == 0xED) valid = valid && (c1 <= 0x9F);
+            if(valid) {
+                uint32_t cp = ((uint32_t)(c & 0x0F) << 12) |
+                              ((uint32_t)(c1 & 0x3F) << 6) |
+                              ((uint32_t)(c2 & 0x3F));
+                pos += 3;
+                return cp;
+            }
+        }
+        pos += 1;
+        return 0xFFFD;
     }
-    if((c & 0xF8) == 0xF0 && pos + 3 < count) {
-        uint32_t cp = ((uint32_t)(c & 0x07) << 18) |
-                      ((uint32_t)(unsigned char)text[pos + 1] & 0x3F) << 12 |
-                      ((uint32_t)(unsigned char)text[pos + 2] & 0x3F) << 6 |
-                      ((uint32_t)(unsigned char)text[pos + 3] & 0x3F);
-        pos += 4;
-        return cp;
+    if(c >= 0xF0 && c <= 0xF4) {
+        if(pos + 3 < count) {
+            unsigned char c1 = (unsigned char)text[pos + 1];
+            unsigned char c2 = (unsigned char)text[pos + 2];
+            unsigned char c3 = (unsigned char)text[pos + 3];
+            bool valid = (c1 >= 0x80 && c1 <= 0xBF) && (c2 >= 0x80 && c2 <= 0xBF) &&
+                         (c3 >= 0x80 && c3 <= 0xBF);
+            if(c == 0xF0) valid = valid && (c1 >= 0x90);
+            if(c == 0xF4) valid = valid && (c1 <= 0x8F);
+            if(valid) {
+                uint32_t cp = ((uint32_t)(c & 0x07) << 18) |
+                              ((uint32_t)(c1 & 0x3F) << 12) |
+                              ((uint32_t)(c2 & 0x3F) << 6) |
+                              ((uint32_t)(c3 & 0x3F));
+                pos += 4;
+                return cp;
+            }
+        }
+        pos += 1;
+        return 0xFFFD;
     }
     pos += 1;
-    return c;
+    return 0xFFFD;
 }
 
 static int zhUtf8Count(const char* text, int count)
@@ -2911,6 +2948,9 @@ static void zhCollectDictionaryCodepoints(std::set<uint32_t>& out)
 {
     for(int c = 32; c < 127; ++c)
         out.insert((uint32_t)c);
+    // Always include the replacement character so malformed UTF-8 produces a
+    // visible '?' box instead of a blank glyph.
+    out.insert(0xFFFD);
 
     // ZH_PATCH: the two dictionaries are not subsets of each other.  zh_tw.txt
     // has ~670 Hanzi that zh_cn.txt lacks (e.g. 內/彈/藥/員/運/輸/機/擊/際/
@@ -2980,7 +3020,7 @@ static bool zhBuildRuntimeAtlas(const char* ttfPath, int fontPx,
 
     TTF_Font* font = TTF_OpenFont(ttfPath, fontPx * ss);
     if(!font) {
-        SPEW(("ZH", "TTF_OpenFont failed: %s\n", ttfPath));
+        fprintf(stderr, "ZH: TTF_OpenFont failed: %s\n", ttfPath);
         return false;
     }
     // Supersampling already averages the outline; grid-fitting would snap the
@@ -3207,9 +3247,45 @@ gosFont* gosFont::load(const char* fontFile) {
         if(px < 6 || px > 40)
             px = 18;
 
+        // ZH_PATCH: try a list of common Chinese Windows fonts.  If the
+        // hard-coded path does not exist on the tester's machine, the old code
+        // silently fell back to the English .glyph atlas and every Chinese
+        // character became blank -- exactly the "large-scale missing glyphs"
+        // report.  Keep the explicit MC2_ZH_FONT override first, then probe
+        // well-known fonts by their real filesystem names (not localized names).
+        const char* candidates[16];
+        int ncand = 0;
+        if(ttf && *ttf) candidates[ncand++] = ttf;                 // MC2_ZH_FONT override
+        const char* kDefaultFonts[] = {
+            "C:/Windows/Fonts/msyhbd.ttc",   // Microsoft YaHei Bold
+            "C:/Windows/Fonts/msyh.ttc",     // Microsoft YaHei
+            "C:/Windows/Fonts/simhei.ttf",   // SimHei
+            "C:/Windows/Fonts/simsun.ttc",   // SimSun
+            "C:/Windows/Fonts/mingliub.ttc", // PMingLiU / 新細明體
+            "C:/Windows/Fonts/msjh.ttc"      // Microsoft JhengHei
+        };
+        for(unsigned i = 0; i < sizeof(kDefaultFonts)/sizeof(kDefaultFonts[0]); ++i)
+            candidates[ncand++] = kDefaultFonts[i];
+
         std::vector<unsigned char> tga;
         gosGlyphInfo dyn;
-        if(zhBuildRuntimeAtlas(ttf, px, cps, tga, dyn)) {
+        bool built = false;
+        const char* usedFont = ttf;
+        for(int ci = 0; ci < ncand; ++ci) {
+            FILE* fp = fopen(candidates[ci], "rb");
+            if(!fp)
+                continue;                       // font not present on this machine
+            fclose(fp);
+            tga.clear();
+            if(zhBuildRuntimeAtlas(candidates[ci], px, cps, tga, dyn)) {
+                built = true;
+                usedFont = candidates[ci];
+                break;
+            }
+        }
+        fprintf(stderr, "ZH_BUILD_V5 font=%s px=%d cps=%u built=%d\n",
+                built ? usedFont : "(none)", px, (unsigned)cps.size(), (int)built);
+        if(built) {
             gosTexture* ptex = new gosTexture(gos_Texture_Alpha, NULL, 0,
                                               tga.empty() ? NULL : &tga[0],
                                               (DWORD)tga.size(), true);
@@ -3303,6 +3379,21 @@ int gosFont::glyphIndex(int c) const
     if(!gi_.cp_map_.empty()) {
         if(c >= 32 && c < 127)
             return c - 32;
+        // ZH_DIAG: report each unmapped codepoint exactly once so run_*.log
+        // tells us what is actually missing at runtime (no game launch needed
+        // on our side; the tester just sends the log).
+        {
+            static std::set<uint32_t> s_zhReportedMissing;
+            uint32_t u = (uint32_t)c;
+            if(u >= 0x80 && s_zhReportedMissing.insert(u).second) {
+                std::map<uint32_t, uint32_t>::const_iterator fb = gi_.cp_map_.find(0xFFFD);
+                fprintf(stderr, "ZH_MISS: unmapped codepoint U+%04X -> %s\n", u,
+                        fb != gi_.cp_map_.end() ? "replacement box" : "BLANK (slot 0)");
+            }
+        }
+        std::map<uint32_t, uint32_t>::const_iterator fb = gi_.cp_map_.find(0xFFFD);
+        if(fb != gi_.cp_map_.end())
+            return (int)fb->second;   // visible replacement box, not blank
         return -1;
     }
 
