@@ -11,21 +11,33 @@ import re, sys
 ROOT = r"G:/Projects/mc2-pi-zh/tools_zh"
 
 def zh_utf8_next(buf, pos, count):
-    """Exact port of zhUtf8Next in gameos_graphics.cpp."""
+    """Exact port of zhUtf8Next in gameos_graphics.cpp (V5: validated)."""
     c = buf[pos]
     if c < 0x80:
         return c, pos + 1
-    if (c & 0xE0) == 0xC0 and pos + 1 < count:
-        cp = ((c & 0x1F) << 6) | (buf[pos + 1] & 0x3F)
-        return cp, pos + 2
-    if (c & 0xF0) == 0xE0 and pos + 2 < count:
-        cp = ((c & 0x0F) << 12) | ((buf[pos + 1] & 0x3F) << 6) | (buf[pos + 2] & 0x3F)
-        return cp, pos + 3
-    if (c & 0xF8) == 0xF0 and pos + 3 < count:
-        cp = ((c & 0x07) << 18) | ((buf[pos + 1] & 0x3F) << 12) | \
-             ((buf[pos + 2] & 0x3F) << 6) | (buf[pos + 3] & 0x3F)
-        return cp, pos + 4
-    return c, pos + 1
+    if 0xC2 <= c <= 0xDF:
+        if pos + 1 < count and 0x80 <= buf[pos + 1] <= 0xBF:
+            return ((c & 0x1F) << 6) | (buf[pos + 1] & 0x3F), pos + 2
+        return 0xFFFD, pos + 1
+    if 0xE0 <= c <= 0xEF:
+        if pos + 2 < count:
+            c1, c2 = buf[pos + 1], buf[pos + 2]
+            v = (0x80 <= c1 <= 0xBF) and (0x80 <= c2 <= 0xBF)
+            if c == 0xE0: v = v and c1 >= 0xA0
+            if c == 0xED: v = v and c1 <= 0x9F
+            if v:
+                return ((c & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F), pos + 3
+        return 0xFFFD, pos + 1
+    if 0xF0 <= c <= 0xF4:
+        if pos + 3 < count:
+            c1, c2, c3 = buf[pos + 1], buf[pos + 2], buf[pos + 3]
+            v = (0x80 <= c1 <= 0xBF) and (0x80 <= c2 <= 0xBF) and (0x80 <= c3 <= 0xBF)
+            if c == 0xF0: v = v and c1 >= 0x90
+            if c == 0xF4: v = v and c1 <= 0x8F
+            if v:
+                return ((c & 0x07) << 18) | ((c1 & 0x3F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F), pos + 4
+        return 0xFFFD, pos + 1
+    return 0xFFFD, pos + 1
 
 def collect_cps(path):
     """Exact port of zhTextToCodepoints over the whole table file bytes."""
