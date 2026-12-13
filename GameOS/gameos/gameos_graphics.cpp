@@ -2583,6 +2583,16 @@ void gosRenderer::drawText(const char* text) {
 
             const uint32_t cp = zhUtf8Next(text + pos, num_chars, char_byte);
 
+            // ZH_PATCH (V7): findTextBreak includes the trailing '\n' in the
+            // returned byte span (it does pos++ past the newline).  Drawing
+            // that raw control char asks glyphIndex() for cp=10/13, which is
+            // not in cp_map_ and now falls back to U+FFFD -> a visible box at
+            // the end of every wrapped line / blank paragraph.  Never draw
+            // control chars: consume them (char_byte already advanced) but
+            // emit no quad and no advance.
+            if(cp < 32)
+                continue;
+
             const gosGlyphMetrics& gm = font->getGlyphMetrics((int)cp);
             const int zh_ss = font->getSuperSample();
             int char_off_x = gm.minx;
