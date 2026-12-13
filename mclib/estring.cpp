@@ -192,8 +192,20 @@ static char * __cdecl StrRev (
 	#define KToI		atolong
 	#define KStrCmp		lstrcmpi
 	#define klstrlen	lstrlen
-	#define KToUpper	CharUpper
-	#define KToLower	CharLower
+	// ZH_PATCH (V6): CharUpperA/CharLowerA use the system ANSI code page and
+	// treat UTF-8 multibyte sequences as DBCS, corrupting the last byte of a
+	// Hanzi into '?' (0x3F). That produced the mechlopedia "彈藥□□？" blanks.
+	// Convert ASCII only and leave every byte >= 0x80 untouched.
+	__inline char* zhAsciiUpper(char* s) {
+		for(char* p=s; *p; ++p){ if((unsigned char)*p>=0x80) continue; if(*p>='a'&&*p<='z') *p=(char)(*p-32); }
+		return s;
+	}
+	__inline char* zhAsciiLower(char* s) {
+		for(char* p=s; *p; ++p){ if((unsigned char)*p>=0x80) continue; if(*p>='A'&&*p<='Z') *p=(char)(*p+32); }
+		return s;
+	}
+	#define KToUpper	zhAsciiUpper
+	#define KToLower	zhAsciiLower
 
 #ifdef MBCS
 	#define	KReverse	mbrev

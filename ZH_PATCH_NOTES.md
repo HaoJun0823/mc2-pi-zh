@@ -374,3 +374,34 @@ V4 合并码点后玩家仍反馈"中型自動****/增程雷射****"缺字。离
 离线验证：坏字节 E7 A0 3F / E7 B3 3F / E5 BA 3F 均 -> U+FFFD slot=2462
 （可见占位框，非空白）；用户报告字符串逐码点命中；新 exe MD5
 9d788c2ce6484553f2f1d16f681f4f1f。按用户要求未启动游戏，交付测试人员手动确认。
+
+## 16. 修复：战争大百科繁体乱码「彈藥□□？/人員運輸□□？」（2026-12-13，真正根因）
+
+测试人员发来 3 张繁体大百科截图：组件/武器名列表整列出现
+"彈藥□□？"、"人員運輸□□？"、"發電□□？"、"吉普□□？"、"佈雷□□？"、
+"小型燃料□□？"、"感應器塔□□？"、"廣□□型長程飛彈車" 等，规律是**每个字符串最后一个
+汉字变成两个方框+问号**。
+
+**真正根因（本地用真实 Win32 API 复现，未启动游戏）**：
+这些名称在 `Mechlopedia::WeaponScreen::begin()` 等处显示前会调用
+`EString::MakeUpper()`（mechlopedia.cpp:337/359/496/599/756/784/961/1143/1192）。
+`MakeUpper()` -> `KToUpper` -> **Win32 `CharUpperA`**。该函数用系统 ANSI 代码页
+（ACP）把字符串当 DBCS 处理，而我们的文本是 UTF-8。逐字节转换时，UTF-8 三字节汉字
+的**末字节被改写成 0x3F ('?')**：
+
+  庫 e5 ba ab -> CharUpperA -> e5 ba 3f -> zhUtf8Next(严格校验) -> U+FFFD,U+FFFD,'?'
+  => 显示为 "□□？"
+
+用 Python ctypes 直接调用系统 `CharUpperA` 验证：18 个测试词中 13 个末字节被改成 3F，
+与截图逐字对应。这也解释了历史上同一批字从「大付也七」乱码（旧 glyphIndex 回退）
+-> V4 空白（glyphIndex 返回 -1）-> V5 □□？（U+FFFD 可见化）的演变——**都是这同一处
+字符串损坏，之前几轮都在渲染层修症状，没找到源头**。
+
+**修复**（最小改动）：在 `mclib/estring.cpp` 与 `mclib/echarstring.cpp` 的非 UNICODE
+分支，把 `KToUpper`/`KToLower` 从 `CharUpper`/`CharLower` 改为 UTF-8 安全的
+`zhAsciiUpper`/`zhAsciiLower`：只转换 ASCII a-z/A-Z，所有 >=0x80 的字节原样保留。
+英文大写功能不变。
+
+**离线验证**（`tools_zh/verify_makeupper.py`，调用真实 CharUpperA 对比修复前后）：
+修复前 13/18 字符串损坏，修复后 0/18；英文 MakeUpper 仍正确。新 exe MD5
+5937975edc8f0e8c18e4b3ec25e257c5。按用户要求未启动游戏，交付测试人员手动确认。

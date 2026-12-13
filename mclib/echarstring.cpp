@@ -212,8 +212,18 @@ static char * __cdecl StrRev (
 	#define KToI		atolong
 	#define KStrCmp		lstrcmpi
 	#define klstrlen	lstrlen
-	#define KToUpper	CharUpper
-	#define KToLower	CharLower
+	// ZH_PATCH (V6): ASCII-only case conversion so UTF-8 Hanzi bytes are left
+	// intact (CharUpperA/CharLowerA corrupt them via the ANSI code page).
+	__inline ECSChar* zhAsciiUpper_ECS(ECSChar* s) {
+		for(ECSChar* p=s; *p; ++p){ if((unsigned char)*p>=0x80) continue; if(*p>='a'&&*p<='z') *p=(ECSChar)(*p-32); }
+		return s;
+	}
+	__inline ECSChar* zhAsciiLower_ECS(ECSChar* s) {
+		for(ECSChar* p=s; *p; ++p){ if((unsigned char)*p>=0x80) continue; if(*p>='A'&&*p<='Z') *p=(ECSChar)(*p+32); }
+		return s;
+	}
+	#define KToUpper	zhAsciiUpper_ECS
+	#define KToLower	zhAsciiLower_ECS
 
 #ifdef MBCS
 	#define	KReverse	mbrev
